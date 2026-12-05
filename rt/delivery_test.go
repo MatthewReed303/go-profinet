@@ -4,8 +4,6 @@ package rt
 
 import (
 	"bytes"
-	"context"
-	"sync"
 	"testing"
 	"time"
 )
@@ -47,48 +45,5 @@ func TestOnUpdateOverrun(t *testing.T) {
 	}
 	if s := c.Stats(); s.Overrun != 1 || s.Received != 3 {
 		t.Fatalf("stats %+v", s)
-	}
-}
-
-// TestProviderFillAndSendOutsideTheLock: while Fill or Send blocks, the
-// provider's other methods return; what Fill wrote is sent and kept.
-func TestProviderFillAndSendOutsideTheLock(t *testing.T) {
-	for _, which := range []string{"Fill", "Send"} {
-		t.Run(which, func(t *testing.T) {
-			gate, entered := make(chan struct{}), make(chan struct{})
-			var once sync.Once
-			hold := func() { once.Do(func() { close(entered); <-gate }) }
-			var sent []byte
-			p := NewProvider(ProviderConfig{FrameID: 0xC001, DataLength: 4, Dst: macB, Src: macA, CounterStep: 1,
-				Fill: func(c []byte) {
-					copy(c, hx("0a0b0c0d"))
-					if which == "Fill" {
-						hold()
-					}
-				},
-				Send: func(_ context.Context, f []byte) error {
-					if which == "Send" {
-						hold()
-					}
-					sent = append(sent[:0], f...)
-					return nil
-				}})
-			done := make(chan struct{})
-			go func() { p.Tick(context.Background()); close(done) }()
-			<-entered
-			p.Update(func([]byte) {})
-			p.SetDataStatus(DefaultDataStatus)
-			_ = p.DataStatus()
-			close(gate)
-			<-done
-			if !bytes.Contains(sent, hx("0a0b0c0d")) {
-				t.Fatalf("sent % x", sent)
-			}
-			p.Update(func(c []byte) {
-				if !bytes.Equal(c, hx("0a0b0c0d")) {
-					t.Errorf("C_SDU %x", c)
-				}
-			})
-		})
 	}
 }

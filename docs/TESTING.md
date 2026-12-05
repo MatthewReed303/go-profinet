@@ -67,7 +67,8 @@ Long-lived types: `l2.Mux` and `Subscription`, `dcp.Client`,
 
 The rows of otfabric/engineering `standards/concurrency.md` (C1 to C12)
 that the tests below cover. The full matrix of every callback (each row,
-or n/a with the reason) is not written yet; this table lists what exists.
+or n/a with the reason) is not written yet; this table lists what exists,
+and the matrix of `rt.Provider` and `lldp.Agent` follows it.
 
 | Row | Tests |
 |-----|-------|
@@ -77,6 +78,24 @@ or n/a with the reason) is not written yet; this table lists what exists.
 | C10 Panic or Goexit | device `TestGuardedHandler`, `TestHandlerGoexitKeepsDevice`, `TestMetricsFailureChangesNothing`; controller `TestCallbackFailures`; dcp `TestStationAndAuditFailures`; guard `TestExecCall` |
 | C11 Shutdown while a callback is abandoned | device `TestCloseAbandonsABlockedCallback`; controller `TestCloseAbandonsOnAlarm`; dcp `TestCloseAbandonsAPolicyCallback`: `Close` returns within `CloseTimeout`, the callback is the only goroutine left and counted (`leakcheck.Abandoned`), and once it returns nothing is left |
 | C12 No callback configured | `TestCyclicPathAllocatesNothingUnset`, rt `TestProviderTickAllocs` |
+
+`rt.Provider` (`Fill`, `Send`; the device's and the controller's own are
+inline, `hook.RTProviderInline`) and `lldp.Agent` (`Local`), every row:
+
+| Row | `rt.Provider` `Fill`, `Send` | `lldp.Agent` `Local` |
+|-----|------------------------------|----------------------|
+| C1 | `TestTickDoesNotWaitForTheApplication` (each `Tick` returns while `Fill` or `Send` blocks; the frames carry the last C_SDU), `TestFillOverrunKeepsTheLastGood`, `TestSendOverrunAndFailures` | `TestBlockedLocalDoesNotStopTheAgent` (frames go on with the last information; `Close` returns), `TestLocalTimeoutAnnouncesTheLastGood` |
+| C2 | `TestProviderReentrancy` (`Fill` calls `Update`, `SetDataStatus`, `Stats` and `Tick`; `Send` calls `Stats` and `SetDestination`) | `TestCloseAbandonsLocal` (`Close` from `Local`, which runs without the agent's lock) |
+| C3 | `TestProviderReentrancy`: `Fill` and `Send` run without `mu` and `tick` | n/a: `Local` runs without the agent's lock |
+| C4 | `TestProviderCloseAbandons` (`Close` from `Fill`) | `TestCloseAbandonsLocal` |
+| C5 | `TestFillOverrunKeepsTheLastGood`: one `Fill` and one `Send` at most; a `Tick` meanwhile counts an overrun and starts nothing | `TestLocalTimeoutAnnouncesTheLastGood`: no second call while one runs |
+| C6 | `TestFillOverrunKeepsTheLastGood` (10 Ticks over a blocked `Fill`: one call, two goroutines) | `TestLocalTimeoutAnnouncesTheLastGood` (one call running however often the agent sends) |
+| C7 | `TestFillFailuresChangeNothing` (late: after `FillTimeout`), `TestProviderCloseAbandons` (after `Close`) | `TestLocalTimeoutAnnouncesTheLastGood` (the late result is not announced) |
+| C8 | n/a: neither is an observer | n/a |
+| C9 | n/a: no persistence | n/a |
+| C10 | `TestApplicationFailureDoesNotReachTick` (panic, `Goexit`), `TestFillFailuresChangeNothing`, `TestSendOverrunAndFailures` | `TestLocalFailureDoesNotReachSendNow` (panic, `Goexit`) |
+| C11 | `TestProviderCloseAbandons` (`Close` returns while `Fill` blocks; `Stats().Running` until it returns) | `TestCloseAbandonsLocal` (`LocalCalls().Abandoned` until it returns) |
+| C12 | `TestProviderTickAllocs` (no allocation per `Tick`, the application's functions or the library's) | n/a: without `Local` the agent sends nothing, and it is not on a cyclic path |
 
 The end of an AR (one teardown per AR incarnation): device
 `TestAbortARIsARequest` (the abort is admitted at once and refuses the AR;

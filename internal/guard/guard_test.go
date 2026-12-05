@@ -29,6 +29,20 @@ func TestCall(t *testing.T) {
 	}
 }
 
+// TestCallUntil: the wait ends when cancel closes, the callback goes on.
+func TestCallUntil(t *testing.T) {
+	gate, cancel, ended := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	close(cancel)
+	if err := CallUntil(cancel, func() { <-gate; close(ended) }); !errors.Is(err, ErrAbandoned) {
+		t.Fatalf("CallUntil = %v", err)
+	}
+	close(gate)
+	<-ended
+	if err := CallUntil(make(chan struct{}), func() {}); err != nil {
+		t.Fatalf("CallUntil = %v", err)
+	}
+}
+
 // failingMetrics fails in every method.
 type failingMetrics struct{ fail func() }
 

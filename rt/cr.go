@@ -26,33 +26,84 @@ type ProviderConfig struct {
 	// CounterStep is SendClockFactor × ReductionRatio: the cycle counter
 	// advances by it with every frame.
 	CounterStep uint16
-	// Send transmits a frame; it must not retain the buffer. It is called
-	// by Tick without the provider's lock.
+	// Send transmits a frame, with the context Tick got; it must not
+	// retain the buffer. It runs on a send goroutine of the provider, one
+	// call at a time, which Tick never waits for: a frame Tick encodes
+	// while the previous Send has not returned is not sent and is counted
+	// (ProviderStats.SendOverrun). One that panics or ends its goroutine
+	// (runtime.Goexit) is counted (SendFailed) and the next frame is
+	// sent.
 	Send func(ctx context.Context, frame []byte) error
-	// Fill, when set, is called by Tick before every frame, without the
-	// provider's lock, with a copy of the C_SDU to bring up to date; what
-	// it leaves in the slice is sent and becomes the C_SDU (an Update made
-	// while it runs is replaced). It must not retain the slice. Update,
-	// SetDataStatus and the provider's other methods never wait for Fill
-	// or Send; only the next Tick does.
+	// Fill, when set, brings a copy of the C_SDU up to date; what it
+	// leaves in the slice becomes the C_SDU (an Update made while it runs
+	// is replaced) and goes out with the next Tick. It must not retain the
+	// slice. It runs on a fill goroutine of the provider, one call at a
+	// time, which Tick never waits for: each Tick starts a call when none
+	// runs and otherwise counts an overrun (ProviderStats.FillOverrun),
+	// and always sends the C_SDU as the last call that returned in time
+	// left it. A call that panics, ends its goroutine (runtime.Goexit) or
+	// returns more than FillTimeout after it started changes nothing and
+	// is counted (FillFailed).
 	Fill func(cSDU []byte)
+	// FillTimeout bounds how long after its start a Fill's result is
+	// taken; zero means DefaultFillTimeout.
+	FillTimeout time.Duration
 }
+
+// DefaultFillTimeout is the FillTimeout of a ProviderConfig that sets none.
+const DefaultFillTimeout = 100 * time.Millisecond
 
 // ProviderStats are the counters of a [Provider].
 type ProviderStats struct {
+	// Sent counts the frames Send took without an error, SendErrors the
+	// ones it returned an error for.
 	Sent, SendErrors uint64
+	// SendOverrun counts the frames not sent because the previous Send
+	// had not returned; SendFailed the Send calls that panicked or ended
+	// their goroutine.
+	SendOverrun, SendFailed uint64
+	// FillOverrun counts the Ticks at which the previous Fill had not
+	// returned (the frame carried the C_SDU as it was); FillFailed the
+	// Fill calls that panicked, ended their goroutine or returned after
+	// FillTimeout, whose results were discarded.
+	FillOverrun, FillFailed uint64
+	// Running is the number of Fill and Send calls running now; after
+	// Close they are abandoned and end on their own.
+	Running int
 }
 
 // Provider sends the cyclic frames of one IOCR. The application updates
 // the C_SDU with Update; the scheduler calls Tick once per cycle. Tick
-// encodes into a preallocated buffer and does not allocate.
+// encodes into a preallocated buffer, does not allocate and never calls
+// application code: Fill and Send run on goroutines of the provider,
+// which Close ends.
 type Provider struct {
 	cfg ProviderConfig
 
-	// tick serializes Tick, which calls Fill and Send without mu; cur is
-	// its copy of the C_SDU and frame its buffer (tick held).
-	tick sync.Mutex
-	cur  []byte
+	// tick serializes Tick; cur is its copy of the C_SDU and frame its
+	// buffer (tick held). inline is set (hook.RTProviderInline) when Fill
+	// and Send are the library's own, which Tick calls itself; started
+	// once Tick started the fill and send goroutines.
+	tick    sync.Mutex
+	cur     []byte
+	inline  bool
+	started bool
+
+	// The fill goroutine takes fillBuf when fillReq signals and clears
+	// filling when the call ended; the send goroutine likewise takes
+	// sendBuf and sendCtx (all guarded by wmu).
+	wmu      sync.Mutex
+	filling  bool
+	fillBuf  []byte
+	fillAt   time.Time
+	sending  bool
+	sendBuf  []byte
+	sendCtx  context.Context
+	fillReq  chan struct{}
+	sendReq  chan struct{}
+	done     chan struct{}
+	closed   atomic.Bool
+	stopOnce sync.Once
 
 	mu      sync.Mutex
 	data    []byte
@@ -60,18 +111,39 @@ type Provider struct {
 	counter uint16
 	frame   []byte
 
-	sent, errs atomic.Uint64
+	sent, errs                                       atomic.Uint64
+	sendOverrun, sendFailed, fillOverrun, fillFailed atomic.Uint64
+	// running counts the Fill and Send calls running.
+	running atomic.Int32
+}
+
+func init() {
+	hook.RTProviderInline = func(provider any) {
+		p := provider.(*Provider)
+		p.tick.Lock()
+		p.inline = true
+		p.tick.Unlock()
+	}
 }
 
 // NewProvider returns a provider with an all-zero C_SDU and
 // DefaultDataStatus.
 func NewProvider(cfg ProviderConfig) *Provider {
+	if cfg.FillTimeout <= 0 {
+		cfg.FillTimeout = DefaultFillTimeout
+	}
+	n := ethernet.HeaderLen + ethernet.VLANTagLen + 2 + int(cfg.DataLength) + TrailerLen + ethernet.MinFrameLen
 	return &Provider{
-		cfg:    cfg,
-		data:   make([]byte, cfg.DataLength),
-		cur:    make([]byte, cfg.DataLength),
-		status: DefaultDataStatus,
-		frame:  make([]byte, 0, ethernet.HeaderLen+ethernet.VLANTagLen+2+int(cfg.DataLength)+TrailerLen+ethernet.MinFrameLen),
+		cfg:     cfg,
+		data:    make([]byte, cfg.DataLength),
+		cur:     make([]byte, cfg.DataLength),
+		status:  DefaultDataStatus,
+		frame:   make([]byte, 0, n),
+		fillBuf: make([]byte, cfg.DataLength),
+		sendBuf: make([]byte, 0, n),
+		fillReq: make(chan struct{}, 1),
+		sendReq: make(chan struct{}, 1),
+		done:    make(chan struct{}),
 	}
 }
 
@@ -107,25 +179,62 @@ func (p *Provider) SetDestination(dst ethernet.MAC) {
 	p.mu.Unlock()
 }
 
-// Tick sends one frame. It calls Fill and Send without the provider's
-// lock.
+// Tick sends one frame: it starts a Fill for the next one and hands this
+// one to Send, without waiting for either. After Close it does nothing.
 func (p *Provider) Tick(ctx context.Context) {
 	p.tick.Lock()
 	defer p.tick.Unlock()
+	if p.closed.Load() {
+		return
+	}
 	p.mu.Lock()
 	p.counter += p.cfg.CounterStep
 	copy(p.cur, p.data)
 	f := Frame{FrameID: p.cfg.FrameID, Data: p.cur, CycleCounter: p.counter, DataStatus: p.status}
 	dst := p.cfg.Dst
 	p.mu.Unlock()
-	if p.cfg.Fill != nil {
-		p.cfg.Fill(p.cur)
-		p.mu.Lock()
-		copy(p.data, p.cur)
-		p.mu.Unlock()
+	if p.inline {
+		// The library's own Fill and Send do not block.
+		if p.cfg.Fill != nil {
+			p.cfg.Fill(p.cur)
+			p.mu.Lock()
+			copy(p.data, p.cur)
+			p.mu.Unlock()
+		}
+		p.frame = AppendEthernet(p.frame[:0], dst, p.cfg.Src, p.cfg.VLAN, &f)
+		p.count(p.cfg.Send(ctx, p.frame))
+		return
+	}
+	if !p.started {
+		p.started = true
+		if p.cfg.Fill != nil {
+			go p.fillLoop()
+		}
+		go p.sendLoop()
 	}
 	p.frame = AppendEthernet(p.frame[:0], dst, p.cfg.Src, p.cfg.VLAN, &f)
-	err := p.cfg.Send(ctx, p.frame)
+	p.wmu.Lock()
+	if p.cfg.Fill != nil {
+		if p.filling {
+			p.fillOverrun.Add(1)
+		} else {
+			p.filling, p.fillAt = true, time.Now()
+			copy(p.fillBuf, p.cur)
+			p.fillReq <- struct{}{}
+		}
+	}
+	if p.sending {
+		p.sendOverrun.Add(1)
+	} else {
+		p.sending, p.sendCtx = true, ctx
+		p.sendBuf = append(p.sendBuf[:0], p.frame...)
+		p.sendReq <- struct{}{}
+	}
+	p.wmu.Unlock()
+}
+
+// count counts the result of a Send.
+func (p *Provider) count(err error) {
 	if err != nil {
 		p.errs.Add(1)
 		return
@@ -133,9 +242,123 @@ func (p *Provider) Tick(ctx context.Context) {
 	p.sent.Add(1)
 }
 
+// fillLoop runs the Fill calls Tick starts until Close. A call that ends
+// the goroutine is counted, and a new goroutine goes on.
+func (p *Provider) fillLoop() {
+	clean := false
+	defer func() {
+		if !clean {
+			p.fillFailed.Add(1)
+			p.wmu.Lock()
+			p.filling = false
+			p.wmu.Unlock()
+			go p.fillLoop()
+		}
+	}()
+	for {
+		select {
+		case <-p.fillReq:
+		case <-p.done:
+			clean = true
+			return
+		}
+		ok := p.callFill()
+		p.wmu.Lock()
+		late := time.Since(p.fillAt) > p.cfg.FillTimeout
+		p.wmu.Unlock()
+		switch {
+		case !ok || late:
+			p.fillFailed.Add(1)
+		case !p.closed.Load():
+			// fillBuf is this goroutine's until filling is cleared: Tick
+			// writes it only when no call runs.
+			p.mu.Lock()
+			copy(p.data, p.fillBuf)
+			p.mu.Unlock()
+		}
+		p.wmu.Lock()
+		p.filling = false
+		p.wmu.Unlock()
+	}
+}
+
+// callFill calls Fill; it reports false when Fill panicked.
+func (p *Provider) callFill() (ok bool) {
+	p.running.Add(1)
+	defer func() {
+		p.running.Add(-1)
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	p.cfg.Fill(p.fillBuf)
+	return true
+}
+
+// sendLoop runs the Send calls Tick starts until Close; a call that ends
+// the goroutine is counted, and a new goroutine goes on.
+func (p *Provider) sendLoop() {
+	clean := false
+	defer func() {
+		if !clean {
+			p.sendFailed.Add(1)
+			p.wmu.Lock()
+			p.sending, p.sendCtx = false, nil
+			p.wmu.Unlock()
+			go p.sendLoop()
+		}
+	}()
+	for {
+		select {
+		case <-p.sendReq:
+		case <-p.done:
+			clean = true
+			return
+		}
+		p.wmu.Lock()
+		ctx := p.sendCtx
+		p.wmu.Unlock()
+		err, ok := p.callSend(ctx)
+		p.wmu.Lock()
+		p.sending, p.sendCtx = false, nil
+		p.wmu.Unlock()
+		if !ok {
+			p.sendFailed.Add(1)
+			continue
+		}
+		p.count(err)
+	}
+}
+
+// callSend calls Send; ok is false when Send panicked.
+func (p *Provider) callSend(ctx context.Context) (err error, ok bool) {
+	p.running.Add(1)
+	defer func() {
+		p.running.Add(-1)
+		if recover() != nil {
+			err, ok = nil, false
+		}
+	}()
+	return p.cfg.Send(ctx, p.sendBuf), true
+}
+
+// Close stops the provider: Tick does nothing afterwards, and the fill
+// and send goroutines end. It does not wait for a Fill or Send still
+// running (Stats().Running): its goroutine ends when it returns, and what
+// it returns is discarded. It is safe to call more than once and from
+// multiple goroutines, Fill and Send included.
+func (p *Provider) Close() {
+	p.stopOnce.Do(func() {
+		p.closed.Store(true)
+		close(p.done)
+	})
+}
+
 // Stats returns a snapshot of the counters.
 func (p *Provider) Stats() ProviderStats {
-	return ProviderStats{Sent: p.sent.Load(), SendErrors: p.errs.Load()}
+	return ProviderStats{Sent: p.sent.Load(), SendErrors: p.errs.Load(),
+		SendOverrun: p.sendOverrun.Load(), SendFailed: p.sendFailed.Load(),
+		FillOverrun: p.fillOverrun.Load(), FillFailed: p.fillFailed.Load(), Running: int(p.running.Load())}
 }
 
 // ConsumerConfig configures a [Consumer].

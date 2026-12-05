@@ -26,6 +26,107 @@ section ending with a `---` line and no `---` line inside a section.
 
 ---
 
+## v0.31.0
+
+**Date:** 2026-12-05
+**Previous release:** v0.30.0
+
+## Summary
+
+`rt.Provider` and `lldp.Agent` no longer run an application's function
+on their own goroutines (CONC-R01, CONC-R02). `Provider.Tick` hands
+`Fill` and `Send` to goroutines of the provider and never waits for
+them: a `Fill` that does not return leaves the C_SDU as it was, the
+frames go on, and overruns and failures are counted. `lldp.Agent` waits
+for `Local` at most `LocalTimeout` and announces the last information it
+got. Panics and `runtime.Goexit` are contained and counted. The device
+and the controller, whose `Fill`, `Send` and `Local` are the library's
+own, behave as before. A controller call that the allow-list refuses
+waits for `Allowlist.Refused` only as long as its context lets it. The Go API is compatible (additions only);
+behaviours change (Breaking, below; [docs/upgrading.md](docs/upgrading.md)).
+
+## Changes
+
+### Added
+
+- **`rt.Provider.Close`**, **`rt.ProviderConfig.FillTimeout`**,
+  **`rt.DefaultFillTimeout`** (100 ms), and in **`rt.ProviderStats`**
+  `SendOverrun`, `SendFailed`, `FillOverrun`, `FillFailed` and `Running`.
+- **`lldp.AgentOptions.LocalTimeout`**, **`lldp.DefaultLocalTimeout`**
+  (1 s), **`lldp.Agent.LocalFailed`** and **`lldp.Agent.LocalCalls`**.
+
+### Fixed
+
+- **rt**: `Provider.Tick` called `Fill` and `Send` on the caller's
+  goroutine (the cyclic scheduler): one that blocked stopped the frames,
+  one that panicked or called `runtime.Goexit` reached the scheduler. They
+  now run on goroutines of the provider, one call of each at a time; a
+  `Tick` meanwhile sends the C_SDU as it is (`FillOverrun`) or skips the
+  frame (`SendOverrun`); failures are counted (`FillFailed`,
+  `SendFailed`), and a `Fill` that returns after `FillTimeout` or after
+  `Close` changes nothing.
+- **lldp**: `Local` ran on the agent's transmit goroutine and on the
+  caller of `SendNow` without a bound: one that blocked stopped the
+  announcements and `Close`, one that panicked ended the process. The
+  agent now waits for it at most `LocalTimeout`, announces the last
+  information it got, does not call it again while an abandoned call
+  runs, and counts each case (`LocalFailed`, `LocalCalls`).
+- **controller**: a refusal of the application's own call (a
+  `RecordClient`'s, a `Device`'s `ReadRecord`, `WriteRecord` or
+  `Reparameterize`) waited for `Allowlist.Refused` without bound, past the
+  call's context: a `Refused` that waited for something the call held (a
+  nested call's refusal under a lock of the application, for one) never
+  let the call return. The call now waits only as long as its context
+  lets it, then returns its refusal; `Refused` goes on on its own.
+
+### Breaking
+
+None in the API (gorelease: compatible, minor; suggested v0.31.0).
+Behaviour ([docs/upgrading.md](docs/upgrading.md)):
+
+- `rt.Provider` with an application's `Fill` or `Send`: they run on
+  goroutines of the provider, which `Close` ends; what `Fill` writes goes
+  out with the next `Tick`; `Tick` returns before `Send` and counts what it
+  could not hand over; `Stats().Sent` grows once `Send` returned.
+- `lldp.Agent`: `Local` is bounded by `LocalTimeout`; before a call
+  returned in time `SendNow` fails and nothing is sent; `Close` does not
+  wait for `Local`, and `SendNow` after `Close` fails.
+- `controller`: the application's own call returns its refusal once its
+  context ends, also while `Allowlist.Refused` still runs.
+
+Consumers (go.mod of every otfabric repository): profinetctl
+(`cmd/lldp.go`) and profinet-interop (`own/go-profinet/main.go`) create
+receive-only `lldp.Agent`s (`Interval: -1`, no `Local`), which are
+unchanged; neither imports `rt`. Both require v0.29.1 and move to v0.31.0
+in their own PRs.
+
+### Tests
+
+- `rt`: `TestTickDoesNotWaitForTheApplication` (`Fill`, `Send`),
+  `TestApplicationFailureDoesNotReachTick` (panic, `Goexit`; `Fill`,
+  `Send`), `TestFillOverrunKeepsTheLastGood`,
+  `TestFillFailuresChangeNothing`, `TestSendOverrunAndFailures`,
+  `TestProviderCloseAbandons`, `TestProviderReentrancy`,
+  `TestProviderInline`; `TestProviderTickAllocs` covers both the
+  application's and the library's functions.
+- `lldp`: `TestBlockedLocalDoesNotStopTheAgent`,
+  `TestLocalFailureDoesNotReachSendNow` (panic, `Goexit`),
+  `TestLocalTimeoutAnnouncesTheLastGood`, `TestLocalWithoutLastGood`,
+  `TestCloseAbandonsLocal`.
+- `controller`: `TestRefusedBoundedByTheCallersContext`,
+  `TestRefusedReentrantThroughTheApplicationsLock`; `internal/guard`:
+  `TestCallUntil`.
+- docs/TESTING.md lists rows C1 to C12 for both types.
+
+`TestTickDoesNotWaitForTheApplication`,
+`TestApplicationFailureDoesNotReachTick`,
+`TestBlockedLocalDoesNotStopTheAgent`,
+`TestLocalFailureDoesNotReachSendNow`,
+`TestRefusedBoundedByTheCallersContext` and
+`TestRefusedReentrantThroughTheApplicationsLock` do not pass on v0.30.0.
+
+---
+
 ## v0.30.0
 
 **Date:** 2026-12-05

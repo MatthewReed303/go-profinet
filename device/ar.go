@@ -859,6 +859,8 @@ func (d *Device) startCyclic(a *ar, in, out *pnio.IOCRBlockReq, outID uint16) {
 		Send:        d.mux.Send,
 		Fill:        func(c []byte) { d.fillInputs(a, c) },
 	})
+	// Fill and Send are the library's own: Tick calls them itself.
+	hook.RTProviderInline(a.provider)
 	// Until the application is ready the provider reports STOP.
 	a.provider.SetDataStatus(rt.StatePrimary | rt.DataValid | rt.StationOK)
 	outCycle := time.Duration(rt.CycleNanos(out.SendClockFactor, out.ReductionRatio))

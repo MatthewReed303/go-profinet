@@ -5,7 +5,10 @@ package lldp
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"math"
+	"net"
 	"net/netip"
 	"sort"
 	"strings"
@@ -119,9 +122,19 @@ type AgentOptions struct {
 	// Interval, in whole seconds (at least 1, at most 65535). A PROFINET
 	// IO device announces 21 s with the 5 s interval (package device).
 	TTL time.Duration
-	// Local returns the information to announce; it is called for every
-	// frame. nil makes the agent receive only.
+	// Local returns the information to announce; nil makes the agent
+	// receive only. It is called for every frame on a goroutine of its
+	// own, and the agent waits for it at most LocalTimeout. A call that
+	// does not return within it, panics or ends its goroutine
+	// (runtime.Goexit) is counted (LocalFailed), and the agent announces
+	// what the last call that returned in time gave (nothing before the
+	// first). While a call the agent stopped waiting for still runs,
+	// Local is not called again: the agent announces that information
+	// and counts it the same way. Close does not wait for it.
 	Local func() LocalInfo
+	// LocalTimeout bounds the wait for Local; zero means
+	// DefaultLocalTimeout.
+	LocalTimeout time.Duration
 	// MaxNeighbors bounds the table; zero means 16.
 	MaxNeighbors int
 	// OnChange is called after the neighbor table changed: a frame
@@ -139,6 +152,16 @@ type AgentOptions struct {
 	Logger profinet.Logger
 }
 
+// DefaultLocalTimeout is the LocalTimeout of AgentOptions that set none.
+const DefaultLocalTimeout = time.Second
+
+// errLocalRunning reports a Local call the agent stopped waiting for that
+// still runs.
+var errLocalRunning = errors.New("a previous call still runs")
+
+// errAgentClosed is what SendNow returns after Close.
+var errAgentClosed = fmt.Errorf("lldp: agent closed: %w", net.ErrClosed)
+
 // Agent sends LLDP frames periodically and keeps the neighbor table.
 type Agent struct {
 	mux  *l2.Mux
@@ -154,6 +177,17 @@ type Agent struct {
 	sent      atomic.Uint64
 	// silent stops the transmission (SetTransmit).
 	silent atomic.Bool
+
+	// lexec runs Local. lmu guards calling (a call runs, waited for or
+	// not) and last, what the last call that returned in time gave
+	// (have: one did).
+	lexec       *guard.Exec
+	lmu         sync.Mutex
+	calling     bool
+	last        LocalInfo
+	have        bool
+	localFailed atomic.Uint64
+	closed      atomic.Bool
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -175,6 +209,9 @@ func NewAgent(mux *l2.Mux, opts AgentOptions) (*Agent, error) {
 	if opts.MaxNeighbors <= 0 {
 		opts.MaxNeighbors = 16
 	}
+	if opts.LocalTimeout <= 0 {
+		opts.LocalTimeout = DefaultLocalTimeout
+	}
 	if err := l2.JoinMulticast(mux.Port(), ethernet.LLDPMulticast); err != nil {
 		return nil, err
 	}
@@ -185,7 +222,7 @@ func NewAgent(mux *l2.Mux, opts AgentOptions) (*Agent, error) {
 	var lane *logx.Lane
 	lane, opts.Logger = logx.Owned(opts.Logger)
 	ctx, cancel := context.WithCancel(context.Background())
-	a := &Agent{mux: mux, sub: sub, opts: opts, neighbors: map[string]*Neighbor{}, cancel: cancel, lane: lane}
+	a := &Agent{mux: mux, sub: sub, opts: opts, neighbors: map[string]*Neighbor{}, cancel: cancel, lane: lane, lexec: guard.NewExec()}
 	if opts.OnChange != nil {
 		// One pending call at most: the changes made while OnChange runs
 		// are reported by one more call.
@@ -281,12 +318,15 @@ func (a *Agent) Latest() (Neighbor, bool) {
 }
 
 // Close stops the agent's periodic transmission and its reception. It is
-// safe to call more than once and from multiple goroutines. It waits at
-// most one second for an OnChange call in progress or pending; past it,
-// the call is abandoned (counted in Notifications), so Close may be
-// called from OnChange.
+// safe to call more than once and from multiple goroutines. It does not
+// wait for a Local call still running (counted in LocalCalls until it
+// returns). It waits at most one second for an OnChange call in progress
+// or pending; past it, the call is abandoned (counted in Notifications),
+// so Close may be called from OnChange and from Local.
 func (a *Agent) Close() {
 	a.once.Do(func() {
+		a.closed.Store(true)
+		a.lexec.Stop()
 		a.cancel()
 		a.sub.Close()
 		a.wg.Wait()
@@ -299,6 +339,65 @@ func (a *Agent) Close() {
 // Sent returns the number of frames sent.
 func (a *Agent) Sent() uint64 { return a.sent.Load() }
 
+// LocalFailed returns the number of frames for which Local gave no
+// information: it did not return within LocalTimeout, panicked, ended its
+// goroutine or still ran from an earlier frame.
+func (a *Agent) LocalFailed() uint64 { return a.localFailed.Load() }
+
+// LocalCalls returns the counts of the Local calls running now, and of
+// those the agent stopped waiting for.
+func (a *Agent) LocalCalls() profinet.CallbackStats { return a.lexec.Stats() }
+
+// local returns the information to announce: what Local returns within
+// LocalTimeout, or else what the last call that did returned.
+func (a *Agent) local(ctx context.Context) (LocalInfo, error) {
+	if a.closed.Load() {
+		return LocalInfo{}, errAgentClosed
+	}
+	a.lmu.Lock()
+	busy := a.calling
+	a.calling = true
+	a.lmu.Unlock()
+	err := errLocalRunning
+	if !busy {
+		lctx, cancel := context.WithTimeout(ctx, a.opts.LocalTimeout)
+		var info LocalInfo
+		info, err = guard.Do(a.lexec, lctx.Done(), func() LocalInfo {
+			defer func() {
+				a.lmu.Lock()
+				a.calling = false
+				a.lmu.Unlock()
+			}()
+			return a.opts.Local()
+		})
+		cancel()
+		if err == nil {
+			a.lmu.Lock()
+			a.last, a.have = info, true
+			a.lmu.Unlock()
+			return info, nil
+		}
+		if errors.Is(err, guard.ErrStopped) {
+			a.lmu.Lock()
+			a.calling = false
+			a.lmu.Unlock()
+			if ctx.Err() != nil {
+				return LocalInfo{}, ctx.Err()
+			}
+			return LocalInfo{}, errAgentClosed
+		}
+	}
+	a.localFailed.Add(1)
+	a.lmu.Lock()
+	info, ok := a.last, a.have
+	a.lmu.Unlock()
+	if !ok {
+		return LocalInfo{}, fmt.Errorf("lldp: no local information: %w", err)
+	}
+	a.opts.Logger.Debugf("lldp: local information: %v; announcing the previous", err)
+	return info, nil
+}
+
 // Malformed returns the number of frames that could not be decoded.
 func (a *Agent) Malformed() uint64 { return a.malformed.Load() }
 
@@ -308,10 +407,14 @@ func (a *Agent) SendNow(ctx context.Context) error {
 	if a.opts.Local == nil || a.silent.Load() {
 		return nil
 	}
-	f := a.opts.Local().Build(a.mux.HardwareAddr(), a.ttl())
+	info, err := a.local(ctx)
+	if err != nil {
+		return err
+	}
+	f := info.Build(a.mux.HardwareAddr(), a.ttl())
 	h := ethernet.Frame{Dst: ethernet.LLDPMulticast, Src: a.mux.HardwareAddr(), EtherType: ethernet.EtherTypeLLDP}
 	b := h.AppendHeader(make([]byte, 0, 256))
-	b, err := f.AppendTo(b)
+	b, err = f.AppendTo(b)
 	if err != nil {
 		return err
 	}

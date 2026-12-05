@@ -11,6 +11,12 @@ package hook
 // use it, with functions of their own that do not block.
 var RTInline func(consumer, fn any)
 
+// RTProviderInline, set by package rt, marks the Fill and Send of
+// provider (an *rt.Provider) as the library's own: Tick calls them
+// itself, which it never does with an application's. Only the device and
+// the controller use it, with functions of their own that do not block.
+var RTProviderInline func(provider any)
+
 // DCPLiveIdentity, set by package dcp, registers identity (a func()
 // dcp.Identity) as the library's own identity function of responder (a
 // *dcp.Responder): Identify, Get and Hello call it instead of answering

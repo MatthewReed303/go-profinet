@@ -1267,6 +1267,8 @@ func (d *Device) startCyclic(a *arState, mac ethernet.MAC) {
 		CounterStep: cfg.SendClockFactor * cfg.ReductionRatio, Send: d.c.mux.Send,
 		Fill: func(c []byte) { d.fillOutputs(a, c) },
 	})
+	// Fill and Send are the library's own: Tick calls them itself.
+	hook.RTProviderInline(a.provider)
 	if cfg.SystemRedundancy != nil {
 		d.mu.Lock()
 		primary := d.srPrimary
