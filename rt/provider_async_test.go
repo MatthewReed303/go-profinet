@@ -238,13 +238,19 @@ func TestProviderReentrancy(t *testing.T) {
 // sends what Fill wrote at once and starts no goroutine.
 func TestProviderInline(t *testing.T) {
 	var c capture
-	p := NewProvider(ProviderConfig{FrameID: 0xC001, DataLength: MinDataLength, Dst: macB, Src: macA, CounterStep: 1, Send: c.send,
-		Fill: func(d []byte) { copy(d, hx("01020304")) }})
+	var filled, sent atomic.Bool
+	p := NewProvider(ProviderConfig{FrameID: 0xC001, DataLength: MinDataLength, Dst: macB, Src: macA, CounterStep: 1,
+		Send: func(ctx context.Context, b []byte) error { sent.Store(true); return c.send(ctx, b) },
+		Fill: func(d []byte) { copy(d, hx("01020304")); filled.Store(true) }})
 	hook.RTProviderInline(p)
-	before := runtime.NumGoroutine()
 	p.Tick(context.Background())
-	if _, f := c.last(t); !bytes.Equal(f.Data[:4], hx("01020304")) || runtime.NumGoroutine() != before {
-		t.Fatalf("data %x, goroutines %d -> %d", f.Data[:4], before, runtime.NumGoroutine())
+	// Fill and Send ran before Tick returned, and Tick started neither the
+	// fill nor the send goroutine (started is set when it does).
+	if !filled.Load() || !sent.Load() || p.started {
+		t.Fatalf("Fill ran %v, Send ran %v before Tick returned; goroutines started %v", filled.Load(), sent.Load(), p.started)
+	}
+	if _, f := c.last(t); !bytes.Equal(f.Data[:4], hx("01020304")) {
+		t.Fatalf("data %x", f.Data[:4])
 	}
 	if !bytes.Equal(cdata(p), hx("01020304")) || p.Stats().Sent != 1 {
 		t.Fatalf("C_SDU %x, stats %+v", cdata(p), p.Stats())
