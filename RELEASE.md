@@ -112,7 +112,11 @@ in their own PRs.
 - `lldp`: `TestBlockedLocalDoesNotStopTheAgent`,
   `TestLocalFailureDoesNotReachSendNow` (panic, `Goexit`),
   `TestLocalTimeoutAnnouncesTheLastGood`, `TestLocalWithoutLastGood`,
-  `TestCloseAbandonsLocal`.
+  `TestCloseAbandonsLocal`, `TestCloseDuringLocalStart`.
+- `e2e`: `TestHelloLinkFlap` waits for the device's AR in Data before
+  each link flap; before, a link that went down between the controller's
+  answer to ApplicationReady and the device's receipt of it left the
+  device's AR waiting, and a device with an AR sends no Hello.
 - `controller`: `TestRefusedBoundedByTheCallersContext`,
   `TestRefusedReentrantThroughTheApplicationsLock`; `internal/guard`:
   `TestCallUntil`.
