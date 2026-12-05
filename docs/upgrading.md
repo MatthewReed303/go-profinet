@@ -3,6 +3,52 @@
 What an application changes when it moves to a release whose notes have a
 "Breaking" section. Releases without one need nothing.
 
+## v0.31.0
+
+The Go API is compatible (additions only). `rt.Provider` and
+`lldp.Agent` no longer run an application's function on their own
+goroutines: the device and the controller send as before, an application
+that uses `rt` or `lldp` on its own is affected. A controller call that
+the allow-list refuses waits for `Allowlist.Refused` only within its
+context.
+
+### rt.Provider: Fill and Send
+
+- `Tick` never calls an application's `Fill` or `Send`: they run on
+  goroutines of the provider, one call of each at a time, and `Tick`
+  returns at once. Call `Provider.Close` when the provider is no longer
+  ticked: it ends those goroutines.
+- What `Fill` writes goes out with the next `Tick`, one cycle later than
+  before. A `Tick` that comes while the previous `Fill` runs sends the
+  C_SDU as it is and counts `ProviderStats.FillOverrun`; a `Fill` that
+  panics, ends its goroutine or returns more than
+  `ProviderConfig.FillTimeout` (default 100 ms) after it started changes
+  nothing (`FillFailed`).
+- A frame encoded while the previous `Send` runs is not sent
+  (`SendOverrun`); a `Send` that panics or ends its goroutine is counted
+  (`SendFailed`). `Stats().Sent` counts the frames once `Send` returned.
+- A test that read the frames right after `Tick` waits for them (for
+  example until `Stats().Sent` grew).
+
+### lldp.Agent: Local
+
+- `Local` runs on a goroutine of its own, and the agent waits for it at
+  most `AgentOptions.LocalTimeout` (default 1 s). A call that does not
+  return in time, panics or ends its goroutine is counted (`LocalFailed`)
+  and the agent announces what the last call that returned in time gave;
+  before one did, `SendNow` returns an error and no frame is sent. While a
+  call the agent stopped waiting for still runs, `Local` is not called
+  again.
+- `Close` no longer waits for `Local`; `SendNow` after `Close` returns an
+  error matching `net.ErrClosed`.
+
+### controller: Allowlist.Refused
+
+A refusal of the application's own call (`RecordClient`, `Device`'s
+`ReadRecord`, `WriteRecord`, `Reparameterize`) is reported to `Refused`
+on a goroutine the call waits for only until its context ends; then the
+call returns its `*NotAllowedError` and `Refused` goes on on its own.
+
 ## v0.30.0
 
 The Go API is compatible (additions only). What changed is on which
@@ -90,7 +136,8 @@ not stored.
   newest update; one replaced before it was taken is counted in
   `ConsumerStats.Overrun`. A panic is counted (`Failed`). In
   `Provider.Tick`, `Fill` and `Send` run without the provider's lock; an
-  `Update` made while `Fill` runs is replaced by what `Fill` writes.
+  `Update` made while `Fill` runs is replaced by what `Fill` writes
+  (v0.31.0 moves them off `Tick`).
 - `alarm`: `OnErr` runs on the endpoint's goroutine, as `OnData` does; ERR
   PDUs that arrive while it runs are reported by one more call. Panics are
   counted (`EndpointStats.Failed`); `Close` waits at most one second for a

@@ -63,6 +63,12 @@ const (
 
 MRRT\_PortStatus values (Wireshark packet-lldp.c).
 
+```go
+const DefaultLocalTimeout = time.Second
+```
+
+DefaultLocalTimeout is the LocalTimeout of AgentOptions that set none.
+
 ## Variables
 
 ```go
@@ -84,6 +90,10 @@ type Agent struct {
 	// lastIndex is the Index of the newest neighbor.
 
 	// silent stops the transmission (SetTransmit).
+
+	// lexec runs Local. lmu guards calling (a call runs, waited for or
+	// not) and last, what the last call that returned in time gave
+	// (have: one did).
 
 	// notes delivers OnChange (nil without one); lane the log entries
 	// when the agent owns it.
@@ -123,7 +133,7 @@ Clear forgets every neighbor, for example when the link went down.
 func (a *Agent) Close()
 ```
 
-Close stops the agent's periodic transmission and its reception. It is safe to call more than once and from multiple goroutines. It waits at most one second for an OnChange call in progress or pending; past it, the call is abandoned (counted in Notifications), so Close may be called from OnChange.
+Close stops the agent's periodic transmission and its reception. It is safe to call more than once and from multiple goroutines. It does not wait for a Local call still running (counted in LocalCalls until it returns). It waits at most one second for an OnChange call in progress or pending; past it, the call is abandoned (counted in Notifications), so Close may be called from OnChange and from Local.
 
 #### func (Agent) Latest
 
@@ -132,6 +142,22 @@ func (a *Agent) Latest() (Neighbor, bool)
 ```
 
 Latest returns the neighbor heard from most recently, and false when there is none: on a point-to-point link, the port's peer.
+
+#### func (Agent) LocalCalls
+
+```go
+func (a *Agent) LocalCalls() profinet.CallbackStats
+```
+
+LocalCalls returns the counts of the Local calls running now, and of those the agent stopped waiting for.
+
+#### func (Agent) LocalFailed
+
+```go
+func (a *Agent) LocalFailed() uint64
+```
+
+LocalFailed returns the number of frames for which Local gave no information: it did not return within LocalTimeout, panicked, ended its goroutine or still ran from an earlier frame.
 
 #### func (Agent) Malformed
 
@@ -202,9 +228,19 @@ type AgentOptions struct {
 	// Interval, in whole seconds (at least 1, at most 65535). A PROFINET
 	// IO device announces 21 s with the 5 s interval (package device).
 	TTL time.Duration
-	// Local returns the information to announce; it is called for every
-	// frame. nil makes the agent receive only.
+	// Local returns the information to announce; nil makes the agent
+	// receive only. It is called for every frame on a goroutine of its
+	// own, and the agent waits for it at most LocalTimeout. A call that
+	// does not return within it, panics or ends its goroutine
+	// (runtime.Goexit) is counted (LocalFailed), and the agent announces
+	// what the last call that returned in time gave (nothing before the
+	// first). While a call the agent stopped waiting for still runs,
+	// Local is not called again: the agent announces that information
+	// and counts it the same way. Close does not wait for it.
 	Local func() LocalInfo
+	// LocalTimeout bounds the wait for Local; zero means
+	// DefaultLocalTimeout.
+	LocalTimeout time.Duration
 	// MaxNeighbors bounds the table; zero means 16.
 	MaxNeighbors int
 	// OnChange is called after the neighbor table changed: a frame

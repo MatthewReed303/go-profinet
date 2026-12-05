@@ -97,8 +97,10 @@ type Allowlist struct {
 	DCPBlocks []dcp.BlockID
 	// Refused receives a fact for each request the allow-list refused.
 	// A request the application made (a RecordClient's, a Device's
-	// ReadRecord, WriteRecord or Reparameterize) is reported on the
-	// goroutine of the call, before the call returns. A request of a
+	// ReadRecord, WriteRecord or Reparameterize) is reported on a
+	// goroutine that the call waits for until Refused returns or the
+	// call's context ends; then the call returns its refusal, and Refused
+	// goes on on its own (it may call the Device again). A request of a
 	// controller's own goroutines (the lifecycle of a device, its alarm
 	// handling) is reported on the controller's observation goroutine, in
 	// the order of the refusals, through the bounded queue it shares with

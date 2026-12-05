@@ -49,6 +49,12 @@ const DefaultDataStatus = StatePrimary | DataValid | ProviderRun | StationOK
 DefaultDataStatus is primary, valid, running and without a station problem (0x35).
 
 ```go
+const DefaultFillTimeout = 100 * time.Millisecond
+```
+
+DefaultFillTimeout is the FillTimeout of a ProviderConfig that sets none.
+
+```go
 const MinDataLengthUDP = 12
 ```
 
@@ -513,13 +519,21 @@ IOPSOffset returns the offset of the object's provider status.
 ```go
 type Provider struct {
 
-	// tick serializes Tick, which calls Fill and Send without mu; cur is
-	// its copy of the C_SDU and frame its buffer (tick held).
+	// tick serializes Tick; cur is its copy of the C_SDU and frame its
+	// buffer (tick held). inline is set (hook.RTProviderInline) when Fill
+	// and Send are the library's own, which Tick calls itself; started
+	// once Tick started the fill and send goroutines.
+
+	// The fill goroutine takes fillBuf when fillReq signals and clears
+	// filling when the call ended; the send goroutine likewise takes
+	// sendBuf and sendCtx (all guarded by wmu).
+
+	// running counts the Fill and Send calls running.
 
 }
 ```
 
-Provider sends the cyclic frames of one IOCR. The application updates the C\_SDU with Update; the scheduler calls Tick once per cycle. Tick encodes into a preallocated buffer and does not allocate.
+Provider sends the cyclic frames of one IOCR. The application updates the C\_SDU with Update; the scheduler calls Tick once per cycle. Tick encodes into a preallocated buffer, does not allocate and never calls application code: Fill and Send run on goroutines of the provider, which Close ends.
 
 #### func NewProvider
 
@@ -528,6 +542,14 @@ func NewProvider(cfg ProviderConfig) *Provider
 ```
 
 NewProvider returns a provider with an all-zero C\_SDU and DefaultDataStatus.
+
+#### func (Provider) Close
+
+```go
+func (p *Provider) Close()
+```
+
+Close stops the provider: Tick does nothing afterwards, and the fill and send goroutines end. It does not wait for a Fill or Send still running (Stats().Running): its goroutine ends when it returns, and what it returns is discarded. It is safe to call more than once and from multiple goroutines, Fill and Send included.
 
 #### func (Provider) DataStatus
 
@@ -575,7 +597,7 @@ Stats returns a snapshot of the counters.
 func (p *Provider) Tick(ctx context.Context)
 ```
 
-Tick sends one frame. It calls Fill and Send without the provider's lock.
+Tick sends one frame: it starts a Fill for the next one and hands this one to Send, without waiting for either. After Close it does nothing.
 
 #### func (Provider) Update
 
@@ -599,16 +621,28 @@ type ProviderConfig struct {
 	// CounterStep is SendClockFactor × ReductionRatio: the cycle counter
 	// advances by it with every frame.
 	CounterStep uint16
-	// Send transmits a frame; it must not retain the buffer. It is called
-	// by Tick without the provider's lock.
+	// Send transmits a frame, with the context Tick got; it must not
+	// retain the buffer. It runs on a send goroutine of the provider, one
+	// call at a time, which Tick never waits for: a frame Tick encodes
+	// while the previous Send has not returned is not sent and is counted
+	// (ProviderStats.SendOverrun). One that panics or ends its goroutine
+	// (runtime.Goexit) is counted (SendFailed) and the next frame is
+	// sent.
 	Send func(ctx context.Context, frame []byte) error
-	// Fill, when set, is called by Tick before every frame, without the
-	// provider's lock, with a copy of the C_SDU to bring up to date; what
-	// it leaves in the slice is sent and becomes the C_SDU (an Update made
-	// while it runs is replaced). It must not retain the slice. Update,
-	// SetDataStatus and the provider's other methods never wait for Fill
-	// or Send; only the next Tick does.
+	// Fill, when set, brings a copy of the C_SDU up to date; what it
+	// leaves in the slice becomes the C_SDU (an Update made while it runs
+	// is replaced) and goes out with the next Tick. It must not retain the
+	// slice. It runs on a fill goroutine of the provider, one call at a
+	// time, which Tick never waits for: each Tick starts a call when none
+	// runs and otherwise counts an overrun (ProviderStats.FillOverrun),
+	// and always sends the C_SDU as the last call that returned in time
+	// left it. A call that panics, ends its goroutine (runtime.Goexit) or
+	// returns more than FillTimeout after it started changes nothing and
+	// is counted (FillFailed).
 	Fill func(cSDU []byte)
+	// FillTimeout bounds how long after its start a Fill's result is
+	// taken; zero means DefaultFillTimeout.
+	FillTimeout time.Duration
 }
 ```
 
@@ -618,7 +652,21 @@ ProviderConfig configures a [Provider](#type-provider).
 
 ```go
 type ProviderStats struct {
+	// Sent counts the frames Send took without an error, SendErrors the
+	// ones it returned an error for.
 	Sent, SendErrors uint64
+	// SendOverrun counts the frames not sent because the previous Send
+	// had not returned; SendFailed the Send calls that panicked or ended
+	// their goroutine.
+	SendOverrun, SendFailed uint64
+	// FillOverrun counts the Ticks at which the previous Fill had not
+	// returned (the frame carried the C_SDU as it was); FillFailed the
+	// Fill calls that panicked, ended their goroutine or returned after
+	// FillTimeout, whose results were discarded.
+	FillOverrun, FillFailed uint64
+	// Running is the number of Fill and Send calls running now; after
+	// Close they are abandoned and end on their own.
+	Running int
 }
 ```
 

@@ -9,8 +9,8 @@ import (
 )
 
 // TestNotificationsCoalesceAndAbandon: the changes made while OnChange
-// blocks are coalesced (counted as dropped), and an OnChange that Close
-// stops waiting for is counted as abandoned.
+// blocks are coalesced (counted as dropped), none is delivered meanwhile,
+// and an OnChange that Close stops waiting for is counted as abandoned.
 func TestNotificationsCoalesceAndAbandon(t *testing.T) {
 	p := quiet
 	p.TestInterval = 10 * time.Millisecond
@@ -20,17 +20,36 @@ func TestNotificationsCoalesceAndAbandon(t *testing.T) {
 	block := func() { once.Do(func() { close(entered) }); <-gate }
 	r := newRig(t, RoleManager, p, [2]bool{true, true})
 	r.onChange.Store(&block)
+	// The ring closes: OnChange blocks, on that change or on one of the
+	// entity's start that was still queued.
 	test := r.nextTest(0)
 	r.put(1, MACTest, Frame{Test: test.Test})
-	r.wait("the ring to close", func(s Status) bool { return !s.RingOpen })
 	select {
 	case <-entered:
 	case <-time.After(10 * time.Second):
 		t.Fatal("OnChange not called")
 	}
+	r.wait("the ring to close", func(s Status) bool { return !s.RingOpen })
 	r.wait("the ring to open", func(s Status) bool { return s.RingOpen && s.Transitions == 1 })
-	if n := r.ent.Notifications(); n.Dropped == 0 {
-		t.Fatalf("notifications %+v: the changes made while OnChange blocked were not coalesced", n)
+	// Two changes made while OnChange blocks: the ring closes and opens
+	// again. One call can wait; at least one of them is coalesced.
+	before := r.ent.Notifications()
+	// The entity ignores a test it sent before the ring opened: only one
+	// sent after that closes the ring.
+	for test = r.nextTest(0); test.Test.Transition != 1; test = r.nextTest(0) {
+	}
+	r.put(1, MACTest, Frame{Test: test.Test})
+	r.wait("the ring to close again", func(s Status) bool { return !s.RingOpen })
+	r.wait("the ring to open again", func(s Status) bool { return s.RingOpen && s.Transitions == 2 })
+	deadline := time.Now().Add(10 * time.Second)
+	for r.ent.Notifications().Dropped == before.Dropped {
+		if time.Now().After(deadline) {
+			t.Fatalf("notifications %+v, before the changes %+v: the changes made while OnChange blocked were not coalesced", r.ent.Notifications(), before)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if n := r.ent.Notifications(); n.Delivered != before.Delivered {
+		t.Fatalf("notifications %+v, before the changes %+v: delivered while OnChange blocked", n, before)
 	}
 	done := make(chan struct{})
 	go func() { _ = r.ent.Close(); close(done) }()

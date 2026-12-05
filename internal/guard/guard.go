@@ -27,7 +27,12 @@ var ErrPanic = errors.New("callback panicked")
 // nil when f returned, an error wrapping ErrPanic with the value when f
 // panicked, and ErrGoexit when f called runtime.Goexit. It never returns
 // before f has: a callback that blocks blocks the caller.
-func Call(f func()) error {
+func Call(f func()) error { return CallUntil(nil, f) }
+
+// CallUntil is Call that stops waiting when cancel closes (nil: never):
+// it then returns ErrAbandoned, and f goes on on its own goroutine; what
+// it returns is discarded.
+func CallUntil(cancel <-chan struct{}, f func()) error {
 	done := make(chan error, 1)
 	go func() {
 		returned := false
@@ -45,5 +50,10 @@ func Call(f func()) error {
 		f()
 		returned = true
 	}()
-	return <-done
+	select {
+	case err := <-done:
+		return err
+	case <-cancel:
+		return ErrAbandoned
+	}
 }

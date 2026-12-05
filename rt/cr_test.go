@@ -52,6 +52,33 @@ func (c *capture) last(t *testing.T) (ethernet.Frame, Frame) {
 
 type ctxKey struct{}
 
+// idle reports whether no Fill or Send of p is pending or running.
+func idle(p *Provider) bool {
+	p.wmu.Lock()
+	defer p.wmu.Unlock()
+	return !p.filling && !p.sending && p.running.Load() == 0
+}
+
+// settle waits until no Fill or Send of p runs: what a Tick started has
+// ended.
+func settle(t *testing.T, p *Provider) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !idle(p) {
+		if time.Now().After(deadline) {
+			t.Fatalf("Fill or Send still running: %+v", p.Stats())
+		}
+		time.Sleep(100 * time.Microsecond)
+	}
+}
+
+// tick runs one Tick and waits for its Fill and Send.
+func tick(t *testing.T, p *Provider, ctx context.Context) {
+	t.Helper()
+	p.Tick(ctx)
+	settle(t, p)
+}
+
 func TestProviderTick(t *testing.T) {
 	var c capture
 	fills := 0
@@ -60,6 +87,7 @@ func TestProviderTick(t *testing.T) {
 		Send: c.send,
 		Fill: func(d []byte) { fills++; d[0] = byte(fills) },
 	})
+	t.Cleanup(p.Close)
 	if p.FrameID() != 0xC000 || p.DataStatus() != DefaultDataStatus {
 		t.Fatalf("FrameID 0x%04X DataStatus %s", p.FrameID(), p.DataStatus())
 	}
@@ -70,12 +98,17 @@ func TestProviderTick(t *testing.T) {
 		}
 		d[1], d[39] = 0xAA, 0xBB
 	})
-	p.Tick(ctx)
+	// What a Fill writes goes out with the next frame.
+	tick(t, p, ctx)
+	if _, f := c.last(t); f.Data[0] != 0 || f.Data[1] != 0xAA {
+		t.Fatalf("first frame %x", f.Data)
+	}
+	tick(t, p, ctx)
 	e, f := c.last(t)
 	if e.Dst != macB || e.Src != macA || !e.Tagged || e.VLAN.Priority != 6 || e.VLAN.ID != 3 || e.EtherType != ethernet.EtherTypeProfinet {
 		t.Fatalf("header %+v", e)
 	}
-	if f.FrameID != 0xC000 || f.CycleCounter != 32 || f.DataStatus != DefaultDataStatus || f.TransferStatus != 0 {
+	if f.FrameID != 0xC000 || f.CycleCounter != 64 || f.DataStatus != DefaultDataStatus || f.TransferStatus != 0 {
 		t.Fatalf("frame %+v", f)
 	}
 	if f.Data[0] != 1 || f.Data[1] != 0xAA || f.Data[39] != 0xBB {
@@ -88,8 +121,8 @@ func TestProviderTick(t *testing.T) {
 	// The counter advances by the step, wrapping at 16 bits.
 	p.SetDataStatus(DefaultDataStatus &^ DataValid)
 	p.SetDestination(ethernet.MAC{2, 0, 0, 0, 0, 0x0c})
-	for range 2047 {
-		p.Tick(ctx)
+	for range 2046 {
+		tick(t, p, ctx)
 	}
 	e, f = c.last(t)
 	if f.CycleCounter != 0 { // 2048 × 32 = 65536
@@ -98,8 +131,8 @@ func TestProviderTick(t *testing.T) {
 	if f.DataStatus.Valid() || p.DataStatus().Valid() || e.Dst != (ethernet.MAC{2, 0, 0, 0, 0, 0x0c}) {
 		t.Fatalf("status %s dst %s", f.DataStatus, e.Dst)
 	}
-	if f.Data[0] != byte(2048%256) || fills != 2048 {
-		t.Fatalf("Fill called %d times", fills)
+	if f.Data[0] != byte(2047%256) || fills != 2048 {
+		t.Fatalf("Fill called %d times, data %x", fills, f.Data[0])
 	}
 	if s := p.Stats(); s.Sent != 2048 || s.SendErrors != 0 {
 		t.Fatalf("stats %+v", s)
@@ -109,8 +142,8 @@ func TestProviderTick(t *testing.T) {
 	c.mu.Lock()
 	c.err = errors.New("down")
 	c.mu.Unlock()
-	p.Tick(ctx)
-	p.Tick(ctx)
+	tick(t, p, ctx)
+	tick(t, p, ctx)
 	if s := p.Stats(); s.Sent != 2048 || s.SendErrors != 2 {
 		t.Fatalf("stats %+v", s)
 	}
@@ -119,7 +152,8 @@ func TestProviderTick(t *testing.T) {
 func TestProviderWithoutFill(t *testing.T) {
 	var c capture
 	p := NewProvider(ProviderConfig{FrameID: 0x8000, DataLength: 50, Dst: macB, Src: macA, CounterStep: 1, Send: c.send})
-	p.Tick(context.Background())
+	t.Cleanup(p.Close)
+	tick(t, p, context.Background())
 	c.mu.Lock()
 	b := c.frames[0]
 	c.mu.Unlock()
@@ -132,16 +166,28 @@ func TestProviderWithoutFill(t *testing.T) {
 }
 
 func TestProviderTickAllocs(t *testing.T) {
-	p := NewProvider(ProviderConfig{FrameID: 0xC000, DataLength: MaxDataLength, Dst: macB, Src: macA, CounterStep: 1,
-		Send: func(context.Context, []byte) error { return nil }, Fill: func([]byte) {}})
 	ctx := context.Background()
-	if n := testing.AllocsPerRun(100, func() { p.Tick(ctx) }); n != 0 {
-		t.Fatalf("Tick allocates %.1f times", n)
-	}
-	// The smallest C_SDU is padded within the preallocated buffer too.
-	p = NewProvider(ProviderConfig{FrameID: 0xC000, DataLength: 0, Send: func(context.Context, []byte) error { return nil }})
-	if n := testing.AllocsPerRun(100, func() { p.Tick(ctx) }); n != 0 {
-		t.Fatalf("Tick allocates %.1f times", n)
+	for _, inline := range []bool{false, true} {
+		// The application's Fill and Send run on the provider's
+		// goroutines, the library's own on Tick: neither allocates.
+		p := NewProvider(ProviderConfig{FrameID: 0xC000, DataLength: MaxDataLength, Dst: macB, Src: macA, CounterStep: 1,
+			Send: func(context.Context, []byte) error { return nil }, Fill: func([]byte) {}})
+		if inline {
+			hook.RTProviderInline(p)
+		}
+		if n := testing.AllocsPerRun(100, func() { p.Tick(ctx) }); n != 0 {
+			t.Fatalf("inline %v: Tick allocates %.1f times", inline, n)
+		}
+		p.Close()
+		// The smallest C_SDU is padded within the preallocated buffer too.
+		p = NewProvider(ProviderConfig{FrameID: 0xC000, DataLength: 0, Send: func(context.Context, []byte) error { return nil }})
+		if inline {
+			hook.RTProviderInline(p)
+		}
+		if n := testing.AllocsPerRun(100, func() { p.Tick(ctx) }); n != 0 {
+			t.Fatalf("inline %v: Tick allocates %.1f times", inline, n)
+		}
+		p.Close()
 	}
 }
 

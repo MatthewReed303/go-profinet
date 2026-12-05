@@ -133,7 +133,7 @@ func TestHelloIgnored(t *testing.T) {
 func TestHelloLinkFlap(t *testing.T) {
 	e := newEnv(t, 63)
 	ctrl, _ := e.controller("192.168.0.1")
-	_, dn := e.helloDevice("flap-dut", "192.168.0.10", dcp.HelloOnLinkUpDelayed, dcp.HelloOptions{Delay: 50 * time.Millisecond, Interval: 50 * time.Millisecond})
+	dev, dn := e.helloDevice("flap-dut", "192.168.0.10", dcp.HelloOnLinkUpDelayed, dcp.HelloOptions{Delay: 50 * time.Millisecond, Interval: 50 * time.Millisecond})
 	cfg := slowRetry("flap-dut")
 	cfg.ReconnectMin = 300 * time.Millisecond
 	cd, err := ctrl.AddDevice(cfg)
@@ -142,6 +142,14 @@ func TestHelloLinkFlap(t *testing.T) {
 	}
 	waitState(t, cd, controller.StateRunning, 10*time.Second)
 	for i := range 3 {
+		// The controller is in Running once it has answered the device's
+		// ApplicationReady; the device is in Data once it has the answer.
+		// A link that goes down in between leaves the device's AR waiting
+		// for that answer, and a device with an AR sends no Hello.
+		eventually(t, 5*time.Second, "the device's AR in Data", func() bool {
+			ars := dev.ARs()
+			return len(ars) == 1 && ars[0].State == device.ARStateData
+		})
 		dn.ep.SetLinkUp(false)
 		eventually(t, 10*time.Second, "AR lost", func() bool { st, _ := cd.State(); return st != controller.StateRunning })
 		// The failed reconnects stretch the backoff to 20 s.
