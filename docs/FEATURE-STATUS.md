@@ -3,19 +3,19 @@
 What go-profinet supports, on what, how each feature is tested, and against
 what. Status: go-profinet v0.24.0 (2026-11-24); profinetctl v0.22.0 pins
 go-profinet v0.24.0. Main pins
-profinet-interop v0.16.1 (contract 1.6, tshark 4.4.19 and its `fields`, the
+profinet-interop v0.18.0 (contract 1.8, tshark 4.4.19 and its `fields`, the
 profinet-py controller's records of any API and p-net's profile-records
 variant; its mrp image
 carries one microchip-ung/mrp fix, microchip-ung/mrp#4, since v0.9.1;
 scapy 2.8.0).
 
-The interop evidence is that of go-profinet v0.28.1:
+The interop evidence is that of go-profinet v0.32.0 plus the profinet-rs
+tests (ed3a01b):
 
-- The interop matrix below, published in profinet-interop v0.16.2, comes
-  from the Interop workflow (run 46638584797) and the Kernel MRP workflow
-  (run 46638590161) of 2026-12-01, dispatched on `main` at 580cbf1
-  (v0.28.1) with the images of profinet-interop v0.16.1. The matrix has
-  338 checks: 319 pass, 0 fail, 6 n/a and 13 peer deviations.
+- The interop matrix below, published in profinet-interop v0.18.0, was
+  generated on 2026-12-08 from 45 test runs of go-profinet ed3a01b against
+  profinet-interop e0a8cc8. The matrix has 376 checks: 355 pass, 0 fail,
+  7 n/a and 14 peer deviations.
 - The Interop and Kernel MRP workflows run on pull requests that change
   code, weekly and by hand, not on pushes to `main`; a release is
   covered by the pull request run of its tree.
@@ -174,11 +174,11 @@ libraries (go-modbus, go-ethernetip, go-canbus, …):
 
 Each peer runs in a container of
 [profinet-interop](https://github.com/otfabric/profinet-interop) against
-go-profinet (the Interop workflow builds v0.16.1; the counts below are the
-matrix of go-profinet main's runs of 2026-12-01 at 580cbf1, published in
-profinet-interop v0.16.2); every exchange is captured and decoded
+go-profinet (the Interop workflow builds v0.18.0; the counts below are the
+matrix of 2026-12-08, 45 test runs of go-profinet ed3a01b, published in
+profinet-interop v0.18.0); every exchange is captured and decoded
 by tshark and scapy. Full evidence, check by check:
-[MATRIX.md](https://github.com/otfabric/profinet-interop/blob/v0.16.2/docs/MATRIX.md).
+[MATRIX.md](https://github.com/otfabric/profinet-interop/blob/v0.18.0/docs/MATRIX.md).
 
 | Peer | go-profinet as | DCP | LLDP | AR, startup | Records, I&M | Alarms | Cyclic | Shared device | Port checks | Re-param. | MRP | MRA | SNMP | pass | fail | n/a | dev. |
 |---|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|---:|---:|---:|---:|
@@ -186,12 +186,13 @@ by tshark and scapy. Full evidence, check by check:
 | p-net `ea5e554`, profile-records variant (device; extended by OT Fabric, not independent) | controller | | | ✅ | ✅⁸ | | | | | | | | | 16 | 0 | 0 | 0 |
 | pnio-rs v0.1.0 (device) | controller | ◐² | | ✅ | ✅³ | | ✅ | | | n/a¹ | | | | 13 | 0 | 3 | 0 |
 | profinet-py 0.6.6 (controller) | device | ✅ | | ✅ | ✅⁴ | ✅ | ✅ | | | ✅ | | | | 59 | 0 | 1 | 1 |
+| profinet-rs `c9b6f15`, crate 0.6.0 (controller; a port of profinet-py, not independent of it) | device | ✅⁹ | | ✅ | ✅ | ✅ | ✅ | | | | | | | 32 | 0 | 1 | 1 |
 | pnio-dcp 1.2.0 (DCP tool) | device | ✅ | | | | | | | | | | | | 8 | 0 | 0 | 0 |
 | umrp v4.0 (MRP node) | MRP node | | | | | | | | | | ✅ | ✅⁵ | | 32 | 0 | 0 | 2 |
 | microchip-ung/mrp `177717e` on the Linux bridge (MRP node) | MRP node | | | | | | | | | | ✅⁶ | ✅ | | 31 | 0 | 1 | 0 |
 | Net-SNMP 5.9.3 (SNMP manager) | device | | ✅ LLDP-MIB | | | | | | | | | | ✅ | 29 | 0 | 0 | 0 |
-| tshark 4.4.19, scapy 2.8.0 (decoders) | every role | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | | | ✅ | ✅⁷ | ✅⁷ | ✅ | 55 | 0 | 0 | 9 |
-| **total** | | | | | | | | | | | | | | **319** | **0** | **6** | **16** |
+| tshark 4.4.19, scapy 2.8.0 (decoders) | every role | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | | | ✅ | ✅⁷ | ✅⁷ | ✅ | 59 | 0 | 0 | 9 |
+| **total** | | | | | | | | | | | | | | **355** | **0** | **7** | **14** |
 
 ✅ tested and passing · ◐ partly · empty: the peer does not have the
 feature. **n/a** and **dev.** are profinet-interop's outcomes: the peer
@@ -217,8 +218,14 @@ lacks a feature the test needs, or deviates in an attributed way:
    0xB000–0xBFFF to the application) and records it as not independent:
    unmodified p-net refuses profile records.
 
+9. profinet-rs (a Rust port of profinet-py, so no second independent
+   controller) sends DCP Signal with SignalValue 0x001E, likely an
+   encoding defect of profinet-rs, which go-profinet refuses (the
+   deviation); it reads 0x8029, which go-profinet v0.32.0 did not serve
+   (the n/a; served since v0.33.0).
+
 No independent IO-Controller runs in CI for go-profinet's device in
-RT_CLASS_1/2 besides profinet-py; CODESYS Control for Linux SL is a manual
+RT_CLASS_1/2 besides profinet-py (profinet-rs derives from it); CODESYS Control for Linux SL is a manual
 recipe ([INDEPENDENT-CONTROLLER.md](research/INDEPENDENT-CONTROLLER.md)).
 No engineering tool has imported the GSDML fixtures yet
 ([GSDML-TOOLS.md](research/GSDML-TOOLS.md)).

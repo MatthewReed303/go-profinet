@@ -4,7 +4,7 @@ name: Interop
 run-name: "Interop (${{ github.event_name }}) on ${{ github.ref_name }} by @${{ github.actor }}"
 
 # Runs go-profinet against the reference implementations of
-# otfabric/profinet-interop (p-net, pnio-rs, profinet-py, pnio-dcp; scapy and
+# otfabric/profinet-interop (p-net, pnio-rs, profinet-py, profinet-rs, pnio-dcp; scapy and
 # tshark decode every capture) on Docker bridge networks. The images are
 # built here from profinet-interop's source: the GPL ones are not published.
 # INTEROP_REF pins the profinet-interop release (keep it equal to the
@@ -29,7 +29,7 @@ permissions:
   contents: read
 
 env:
-  INTEROP_REF: ${{ inputs.interop_ref || 'v0.16.1' }}
+  INTEROP_REF: ${{ inputs.interop_ref || 'v0.18.0' }}
   GOWORK: "off"
 
 jobs:
@@ -48,10 +48,11 @@ jobs:
 
       - name: Build the reference images
         # Once more on failure: a Debian mirror mid-sync fails apt-get with
-        # a hash mismatch now and then.
+        # a hash mismatch now and then. INTEROP_PIN=1 checks the checkout out
+        # at INTEROP_REF and verifies it on each attempt.
         run: |
-          make interop-images PROFINET_INTEROP_DIR="$RUNNER_TEMP/profinet-interop" ||
-            { sleep 30; make interop-images PROFINET_INTEROP_DIR="$RUNNER_TEMP/profinet-interop"; }
+          make interop-images INTEROP_PIN=1 PROFINET_INTEROP_DIR="$RUNNER_TEMP/profinet-interop" ||
+            { sleep 30; make interop-images INTEROP_PIN=1 PROFINET_INTEROP_DIR="$RUNNER_TEMP/profinet-interop"; }
 
       - name: Interop tests
         run: make test-interop

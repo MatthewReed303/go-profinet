@@ -129,11 +129,10 @@ either cannot decode, or that tshark warns about, fails the test unless it
 is an attributed deviation of the peer.
 
 The Interop workflow builds the images of the profinet-interop release
-`INTEROP_REF` names (v0.16.1). The counts below are the matrix published in
-profinet-interop v0.16.2: go-profinet `main` at 580cbf1 (v0.28.1), its
-Interop workflow (run 46638584797) and Kernel MRP workflow (run
-46638590161) of 2026-12-01, dispatched with the images of profinet-interop
-v0.16.1.
+`INTEROP_REF` names (v0.18.0). The counts below are the matrix published in
+profinet-interop v0.18.0: 45 test runs of go-profinet ed3a01b (v0.32.0 and
+the profinet-rs tests) against profinet-interop e0a8cc8, generated
+2026-12-08.
 
 | Peer | Version | go-profinet as | pass | fail | n/a | peer deviation |
 |------|---------|----------------|-----:|-----:|----:|---------------:|
@@ -141,20 +140,21 @@ v0.16.1.
 | p-net, profile-records variant (extended by OT Fabric, not independent) | `ea5e554` and `profile-records.sh` | IO-Controller | 16 | 0 | 0 | 0 |
 | pnio-rs | v0.1.0 | IO-Controller, DCP requester | 13 | 0 | 3 | 0 |
 | profinet-py | 0.6.6 | IO-Device, DCP responder | 59 | 0 | 1 | 1 |
+| profinet-rs (a port of profinet-py, not independent of it) | `c9b6f15`, crate 0.6.0 | IO-Device, DCP responder | 32 | 0 | 1 | 1 |
 | pnio-dcp | 1.2.0 | DCP responder | 8 | 0 | 0 | 0 |
 | umrp | v4.0 | MRP manager, client and MRA | 32 | 0 | 0 | 2 |
 | microchip-ung/mrp | `177717e` (since profinet-interop v0.9.1 with the fix `ee224a1`, microchip-ung/mrp#4) | MRP manager, client and MRA (kernel, micro-VM) | 31 | 0 | 1 | 0 |
 | Net-SNMP | 5.9.3 | SNMP agent of the IO-Device | 29 | 0 | 0 | 0 |
-| scapy | 2.8.0 | (decoder of every capture) | 23 | 0 | 0 | 7 |
-| tshark | 4.4.19 | (decoder of every capture) | 22 | 0 | 0 | 0 |
+| scapy | 2.8.0 | (decoder of every capture) | 25 | 0 | 0 | 7 |
+| tshark | 4.4.19 | (decoder of every capture) | 24 | 0 | 0 | 0 |
 | tshark and scapy | | (decoders of our Hello, SNMP, UDP-RT, DHCP, APIData and profile-record frames) | 10 | 0 | 0 | 2 |
 
 The full matrix, feature by feature, with the evidence of each check, is
-[profinet-interop's MATRIX.md](https://github.com/otfabric/profinet-interop/blob/v0.16.2/docs/MATRIX.md)
-(42 test runs, 338 checks: 319 pass, 0 fail, 6 n/a, 13 deviations; the Interop workflow on amd64,
+[profinet-interop's MATRIX.md](https://github.com/otfabric/profinet-interop/blob/v0.18.0/docs/MATRIX.md)
+(45 test runs, 376 checks: 355 pass, 0 fail, 7 n/a, 14 deviations; the Interop workflow on amd64,
 the mrp rows from the Kernel MRP workflow's micro-VMs); the notes on each
 peer are in its
-[INTEROPERABILITY.md](https://github.com/otfabric/profinet-interop/blob/v0.16.2/docs/INTEROPERABILITY.md).
+[INTEROPERABILITY.md](https://github.com/otfabric/profinet-interop/blob/v0.18.0/docs/INTEROPERABILITY.md).
 The "n/a" are peer limits: pnio-rs has no diagnosis records and no DCP Set,
 p-net and pnio-rs refuse PrmBegin in Data, profinet-py ignores the GSDML's
 UsedInSlots, and the kernel flushes its FDB where the mrp adapter cannot
@@ -263,13 +263,15 @@ Recorded, not worked around in go-profinet:
 |------|-------------|
 | p-net | plugs any module the controller expects (logged as "unknown") instead of reporting it in a ModuleDiffBlock, so a wrong module cannot be detected against p-net; answers an unknown record index with `DE 80 A0 00` (application read error) rather than invalid index; the veth speed check has to be patched out of its Connect; the tested tree predates its v1.0.2 security fixes |
 | profinet-py | writes I&M1 with BlockLength 58 and two padding octets (the block is 56); `read_all_diagnosis` reads 0xF000 and decodes it as diagnosis |
+| profinet-rs | sends DCP Signal with BlockQualifier 0x0001 and SignalValue 0x001E (a duration in 100 ms units); Wireshark names only 0x0100 "Flash Once", which profinet-py sends and go-profinet accepts, so go-profinet refuses it with DCP error 5 and is not widened for it. Likely a profinet-rs encoding defect; IEC 61158-6-10 is not public and was not read. It reads 0x8029, which go-profinet does not serve (LIMITATIONS.md), so its safe shutdown stays unverified (n/a); the order A5 → safe image → release is checked at the device. Its adapter sends a frame to its own MAC every 20 ms so that libpcap's reads return on a quiet veth network: the results record it, and timing seen with profinet-rs is qualified by it |
 | pnio-rs | answers diagnosis indices and I&M4 with invalid index; rejects a Connect without exact ModuleDiff agreement |
 
 ## Not covered
 
 There is no second independent IO-Controller with an open licence:
-go-profinet's IO-Device is tested by profinet-py (and by go-profinet's own
-controller). CODESYS Control for Linux SL in its demo mode is the one
+go-profinet's IO-Device is tested by profinet-py, by profinet-rs (a Rust
+port of profinet-py, so not independent of it; in the matrix since
+profinet-interop v0.18.0) and by go-profinet's own controller. CODESYS Control for Linux SL in its demo mode is the one
 candidate an engineer can run by hand; the recipe, with what its licence
 allows, is [docs/research/INDEPENDENT-CONTROLLER.md](docs/research/INDEPENDENT-CONTROLLER.md)
 (not run yet). No commercial PLC or device and no engineering tool has
