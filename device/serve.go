@@ -217,6 +217,9 @@ func (d *Device) control(ctx context.Context, from net.Addr, op pnio.OpNum, bloc
 	if err != nil {
 		return nil, err
 	}
+	// A Control (DControl: PrmEnd above all) holds the CM activity timer
+	// until its response, like a Read or Write.
+	defer a.holdCMI()()
 	stateErr := func() error {
 		return &pnio.StatusError{Op: "control", Status: pnio.ServiceStatus(serviceCode(op), pnio.Code1CMDEV, 0)}
 	}
@@ -313,6 +316,7 @@ func (d *Device) read(ctx context.Context, implicit bool, blocks []byte) ([]byte
 	if implicit && d.cfg.Authorize != nil {
 		ctx = context.WithValue(ctx, implicitKey{}, true)
 	}
+	defer a.holdCMI()()
 	// A record a peer can make too large for its block (diagnoses the
 	// application kept adding, say) is answered with an error status.
 	data, err := encodeSafely(func() ([]byte, error) { return d.readRecord(ctx, a, q) })
@@ -347,6 +351,7 @@ func (d *Device) write(ctx context.Context, blocks []byte) ([]byte, pnio.Status)
 		st := asStatus(err, true)
 		return d.writeRes(q, st), st
 	}
+	defer a.holdCMI()()
 	data := rest[:q.Length]
 	if q.Index != pnio.IndexWriteMultiple {
 		st := asStatus(d.writeRecord(ctx, a, q, data), true)

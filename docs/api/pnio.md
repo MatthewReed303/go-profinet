@@ -1989,6 +1989,11 @@ const (
 	IndexIM0Filter            Index = 0xF840
 	IndexPDRealData           Index = 0xF841
 	IndexPDExpectedData       Index = 0xF842
+	// IndexCMTrigger is the trigger read: a read of it returns no data
+	// and retriggers the device's CM activity timer (p-net,
+	// PF_IDX_DEV_CONN_MON_TRIGGER in src/pf_types.h and
+	// src/device/pf_cmrdr.c, ea5e554).
+	IndexCMTrigger Index = 0xFBFF
 )
 ```
 

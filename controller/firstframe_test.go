@@ -89,10 +89,55 @@ func TestInputHoldFromFirstFrame(t *testing.T) {
 func TestNoInputFrame(t *testing.T) {
 	cd, _, start := firstFrameRun(t, time.Second)
 	err := waitErr(t, cd)
-	if !errors.Is(err, profinet.ErrTimeout) || !strings.Contains(err.Error(), "no input frame") {
+	if !errors.Is(err, profinet.ErrTimeout) || !strings.Contains(err.Error(), "no valid input frame") {
 		t.Fatalf("err %v", err)
 	}
 	if d := time.Since(start); d < 900*time.Millisecond {
 		t.Fatalf("the AR ended %v after the ApplicationReady, within its activity timeout", d)
+	}
+}
+
+// TestInvalidInputFrames: primary input frames without DataValid fail the
+// frame guard. Before the first valid frame they leave the activity
+// timeout in place of the data hold time; after it they do not reload the
+// data hold time.
+func TestInvalidInputFrames(t *testing.T) {
+	cd, prov, start := firstFrameRun(t, time.Second)
+	prov.SetDataStatus(rt.DefaultDataStatus &^ rt.DataValid)
+	ctx := context.Background()
+	prov.Tick(ctx)
+	time.Sleep(600 * time.Millisecond) // the data hold time is 128 ms
+	if !running(cd) {
+		st, err := cd.State()
+		t.Fatalf("after an invalid input frame the AR ended after %v: %s %v", time.Since(start), st, err)
+	}
+	err := waitErr(t, cd)
+	if !errors.Is(err, profinet.ErrTimeout) || !strings.Contains(err.Error(), "no valid input frame") {
+		t.Fatalf("err %v", err)
+	}
+
+	cd, prov, _ = firstFrameRun(t, 5*time.Second)
+	prov.Tick(ctx)
+	time.Sleep(50 * time.Millisecond)
+	prov.SetDataStatus(rt.DefaultDataStatus &^ rt.DataValid)
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(10 * time.Millisecond):
+				prov.Tick(ctx)
+			}
+		}
+	}()
+	invalid := time.Now()
+	err = waitErr(t, cd)
+	if !errors.Is(err, profinet.ErrTimeout) || !strings.Contains(err.Error(), "data hold time") {
+		t.Fatalf("err %v", err)
+	}
+	if d := time.Since(invalid); d > 2*time.Second {
+		t.Fatalf("the AR ended %v after its inputs became invalid", d)
 	}
 }

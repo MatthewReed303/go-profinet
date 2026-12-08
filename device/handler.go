@@ -168,8 +168,8 @@ type ARState uint8
 
 // AR states. An IOCAR goes Parameterizing → AppReadyPending → WaitData →
 // Data: it waits in WaitData, after the controller confirmed the
-// ApplicationReady, until every output IOCR has received its first valid
-// frame, and goes straight to Data when they have. A PrmBegin returns it
+// ApplicationReady, until every output IOCR has received its first qualifying
+// frame (DataStatus valid or backup), and goes straight to Data when they have. A PrmBegin returns it
 // from Data to Parameterizing; an IOSAR (device access) is in Data from its
 // Connect. Every state can go to Closed.
 const (
@@ -238,9 +238,10 @@ type ARInfo struct {
 	// SendClockFactor, ReductionRatio, WatchdogFactor and DataHoldFactor
 	// are those of the output IOCR the controller requested in the
 	// Connect (zero for an IOSAR). Its cycle is SendClockFactor ×
-	// ReductionRatio × 31.25 µs. From the first output frame on, the AR
-	// is aborted with pnio.AbortConsumerDHT once no output frame has
-	// arrived for DataHoldFactor cycles; before it, the CM activity
+	// ReductionRatio × 31.25 µs. From the first qualifying output frame
+	// on (DataStatus valid or backup), the AR is aborted with
+	// pnio.AbortConsumerDHT once no qualifying output frame has arrived
+	// for DataHoldFactor cycles; before it, the CM activity
 	// timeout bounds the wait (pnio.AbortCMITimeout).
 	SendClockFactor, ReductionRatio, WatchdogFactor, DataHoldFactor uint16
 	// CloseReason is set once the AR is closed: the abort reason, or 0

@@ -523,9 +523,9 @@ type DeviceConfig struct {
 	// not for RT_CLASS_UDP, RT_CLASS_3 or RT_CLASS_STREAM.
 	RTClass pnio.RTClass
 	// ActivityTimeout is the CM initiator activity timeout; zero means
-	// 10 s. It also bounds the wait for the device's first input frame,
-	// counted from the ApplicationReady: the input data hold time starts
-	// with that frame.
+	// 10 s. It also bounds the wait for the device's first valid input
+	// frame, counted from the ApplicationReady: the input data hold time
+	// starts with that frame.
 	ActivityTimeout time.Duration
 	// RTATimeoutFactor (units of 100 ms) and RTARetries configure the
 	// alarm transport; zero means 5 and 3.

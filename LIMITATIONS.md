@@ -331,18 +331,36 @@ again, so the compressed octets may differ.
   below 4 ms are not reliable.
 - There is no real-time guarantee: go-profinet is not for applications that
   need IRT, motion control or safety reaction times.
-- The start of cyclic data follows rt-labs p-net, not the text of IEC
-  61158-6-10 (not public). Since v0.32.0 (issue #148) a consumer does not
-  check the data hold time before its first frame. The device waits in
-  WaitData after the ApplicationReady until the controller's first output
-  frame arrives, and its CM activity timer, which record reads and writes
-  restart, bounds that wait. The controller waits for the device's first
-  input frame at most `ActivityTimeout` after the ApplicationReady; p-net
-  is a device only, so this side rests on the same consumer rule. A
-  consumer restarts its data hold time on every frame it accepts, even one
-  whose DataStatus is not valid, whereas p-net ignores such frames unless
-  they come from a backup. This was tested against hand-made late peers on
-  the in-memory network, not against CODESYS (the peer of issue #148).
+- The start of cyclic data follows the draft PN-AL-Protocol V2.4MU5 (March
+  2024, marked IEC CD 61158-6-10), as read in a publicly readable copy, and
+  rt-labs p-net. The current published edition of IEC 61158-6-10 was not
+  checked. Since v0.32.0 (issue #148):
+  - A consumer does not check the data hold time before its first
+    qualifying frame (CPM Table 240, FRUN).
+  - A frame qualifies when its DataStatus is valid or backup. A primary
+    frame without DataValid neither starts nor reloads the data hold time
+    (Table 247).
+  - The device waits in WaitData after the ApplicationReady until the
+    controller's first qualifying output frame (CMDEV Table 1160).
+  - The CM activity timer bounds that wait. A Read, Write or Control
+    request stops it, and the response restarts it (CMSM Table 1188). The
+    trigger read (0xFBFF) returns no data; its request and response alone
+    retrigger the timer.
+  - The controller waits for the device's first qualifying input frame at
+    most `ActivityTimeout` after the ApplicationReady.
+
+  rt-labs p-net, at ea5e554 (the revision profinet-interop builds) and on
+  `public` (67301c5), differs in two places:
+  - It drops every frame without DataValid before its reload check, so a
+    backup frame without DataValid does not reload the data hold time
+    there (src/common/pf_cpm_driver_sw.c).
+  - It restarts the CM activity timer when a read or write arrives, not at
+    its response (src/device/pf_cmsm.c).
+
+  This was tested against hand-made late peers on the in-memory network and
+  the interop matrix, not against CODESYS (the peer of issue #148). The
+  system-redundancy backup rules beyond the frame guard are the EXPERIMENT
+  described under System redundancy.
 
 ## Platforms
 

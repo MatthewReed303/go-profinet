@@ -586,3 +586,69 @@ func TestConsumerStartupGraceAndArm(t *testing.T) {
 		t.Fatal("Arm after a frame moved the watchdog")
 	}
 }
+
+// TestConsumerFrameGuard: a primary frame without DataValid fails the
+// frame guard (PN-AL-Protocol V2.4MU5 draft, Table 247). Before the first
+// qualifying frame it does not start the data hold time; after it, a
+// stream of them does not reload it. A backup frame qualifies with or
+// without DataValid.
+func TestConsumerFrameGuard(t *testing.T) {
+	const wd, grace = 100 * time.Millisecond, time.Second
+	invalid := DefaultDataStatus &^ DataValid
+	t0 := time.Now()
+
+	// An invalid first frame and silence: the startup grace applies.
+	c := NewConsumer(ConsumerConfig{FrameID: 0xC001, DataLength: 4, Src: macA, Watchdog: wd, StartupGrace: grace})
+	c.WaitFirstFrame(t0)
+	c.Handle(rxFrame(t, macA, 0xC001, hx("ffffffff"), 1, invalid), t0)
+	if c.Check(t0.Add(5 * wd)) {
+		t.Fatal("the data hold time ran from an invalid frame")
+	}
+	if ok := c.Read(func(d []byte, s DataStatus) {
+		if !bytes.Equal(d, hx("00000000")) || s != 0 {
+			t.Fatalf("an invalid frame's C_SDU %x status %s was taken", d, s)
+		}
+	}); ok {
+		t.Fatal("Read: ok after an invalid frame alone")
+	}
+	if s := c.Stats(); s.Received != 0 || s.Invalid != 1 || s.LastCounter != 0 {
+		t.Fatalf("stats %+v", s)
+	}
+	if !c.Check(t0.Add(grace + time.Millisecond)) {
+		t.Fatal("the startup grace did not end")
+	}
+
+	// Valid frames, then invalid ones every 10 ms: the data hold time
+	// runs from the last valid frame. The invalid frames' counters are
+	// not taken: a valid frame newer than the last valid one counts.
+	c = NewConsumer(ConsumerConfig{FrameID: 0xC001, DataLength: 4, Src: macA, Watchdog: wd, StartupGrace: grace})
+	c.Handle(rxFrame(t, macA, 0xC001, hx("01020304"), 10, DefaultDataStatus), t0)
+	var expiredAt time.Duration
+	for i := range 20 {
+		now := t0.Add(time.Duration(i+1) * 10 * time.Millisecond)
+		c.Handle(rxFrame(t, macA, 0xC001, hx("ffffffff"), uint16(100+i), invalid), now)
+		if c.Check(now) {
+			expiredAt = now.Sub(t0)
+		}
+	}
+	if expiredAt != wd+10*time.Millisecond {
+		t.Fatalf("expired at %v under invalid frames", expiredAt)
+	}
+	c.Handle(rxFrame(t, macA, 0xC001, hx("05060708"), 11, DefaultDataStatus), t0.Add(250*time.Millisecond))
+	if s := c.Stats(); s.Received != 2 || s.Invalid != 20 || s.LastCounter != 11 || s.Expired != 1 {
+		t.Fatalf("stats %+v", s)
+	}
+
+	// Backup frames reload the data hold time, valid or not.
+	c = NewConsumer(ConsumerConfig{FrameID: 0xC001, DataLength: 4, Src: macA, Watchdog: wd, StartupGrace: grace})
+	for i, ds := range []DataStatus{BackupAckWithoutData | ProviderRun | StationOK, BackupAckWithData | ProviderRun | StationOK, BackupAckWithoutData} {
+		now := t0.Add(time.Duration(i) * 80 * time.Millisecond)
+		c.Handle(rxFrame(t, macA, 0xC001, hx("0a0b0c0d"), uint16(i+1), ds), now)
+		if c.Check(now.Add(wd / 2)) {
+			t.Fatalf("backup frame %d (%s): expired", i, ds)
+		}
+	}
+	if s := c.Stats(); s.Received != 3 || s.Invalid != 0 {
+		t.Fatalf("stats %+v", s)
+	}
+}

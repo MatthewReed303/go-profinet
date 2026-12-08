@@ -28,64 +28,98 @@ section ending with a `---` line and no `---` line inside a section.
 
 ## v0.32.0
 
-**Date:** 2026-12-07
+**Date:** 2026-12-08
 **Previous release:** v0.31.0
 
 ## Summary
 
-Cyclic data now starts the way rt-labs p-net starts it: a consumer's data
-hold time starts with its first frame, not when the AR is established
-(issue #148). The device waits in a new AR state, WaitData, after the
-ApplicationReady until the controller's first output frame arrives. Its CM
-activity timer bounds that wait, and record reads and writes restart the
-timer. The controller waits for the device's first input frame at most
-`ActivityTimeout` after the ApplicationReady. A controller whose outputs
-start after one data hold time (CODESYS Control Win V3 x64 3.5.22 with a
-just started application, 16 ms cycle, DataHoldFactor 3) no longer has its
-first ARs aborted. The Go API is compatible (additions only); behaviour
-changes (Breaking, below; [docs/upgrading.md](docs/upgrading.md)).
+Cyclic data now starts as the PROFINET state machines describe it (issue
+#148). A consumer's data hold time starts with its first qualifying frame,
+not when the AR is established. A frame qualifies when its DataStatus is
+valid or backup; a primary frame without DataValid neither starts nor
+reloads the data hold time. The device waits in a new AR state, WaitData,
+after the ApplicationReady until the controller's first qualifying output
+frame arrives. Its CM activity timer bounds that wait; a Read, Write or
+Control request holds the timer, and the response restarts it. The device
+answers the trigger read (index 0xFBFF). The controller waits for the
+device's first qualifying input frame at most `ActivityTimeout` after the
+ApplicationReady.
+
+Issue #148 reports first ARs aborted by CODESYS Control Win V3 x64 3.5.22,
+whose outputs start after one data hold time. That cause is addressed, but
+CODESYS was not tested: the behaviour was checked against hand-made late
+peers on the in-memory network and against the interop matrix. The Go API
+is compatible (additions only); behaviour changes (Breaking, below;
+[docs/upgrading.md](docs/upgrading.md)).
 
 ## Changes
 
 ### Added
 
 - **`device.ARStateWaitData`**: an IOCAR goes ApplicationReadyPending →
-  WaitData → Data, or straight to Data when the controller's first output
-  frame came before the ApplicationReady confirmation (always after a
-  re-parameterization). Its value follows `ARStateClosed`, so the values
-  of the other states are unchanged.
+  WaitData → Data, or straight to Data when the controller's first
+  qualifying output frame came before the ApplicationReady confirmation
+  (always after a re-parameterization). Its value follows `ARStateClosed`,
+  so the values of the other states are unchanged.
 - **`rt.Consumer.WaitFirstFrame`**: restarts the startup grace in place of
-  `Consumer.Arm`, so the data hold time starts with the first frame.
+  `Consumer.Arm`, so the data hold time starts with the first qualifying
+  frame.
+- **`rt.ConsumerStats.Invalid`**: counts primary frames without DataValid.
+- **`pnio.IndexCMTrigger`** (0xFBFF), the trigger read.
 
 ### Breaking
 
-- **device**: the AR reaches Data at the controller's first output frame
-  whose DataStatus is valid or from a backup, after the ApplicationReady
-  (p-net, src/device/pf_cmdev.c: WDATA, Ready4DATA). Until then it is in
-  WaitData. `SendAlarm` and the diagnosis alarms work in WaitData (p-net
-  enables its alarm transmitter at the ApplicationReady confirmation);
-  PrmBegin, the plug handover and the system-redundancy acknowledges wait
-  for Data.
-- **device**: the output data hold time starts with the first output frame
-  (p-net, src/common/pf_cpm_driver_sw.c: FRUN). An AR without output frames
-  now ends with `pnio.AbortCMITimeout` when its CM activity timeout expires,
-  instead of `pnio.AbortConsumerDHT` one data hold time after Data.
+- **rt**: a primary frame without DataValid fails the consumer's frame
+  guard. It is counted in `ConsumerStats.Invalid`, not in `Received`, and
+  it neither starts nor reloads the data hold time. Its C_SDU, DataStatus
+  and cycle counter are not taken, and `OnUpdate` does not see it. A
+  backup frame qualifies with or without DataValid. Before, every frame
+  with an advancing cycle counter reloaded the data hold time.
+- **device**: the AR reaches Data at the controller's first qualifying
+  output frame after the ApplicationReady. Until then it is in WaitData.
+  `SendAlarm` and the diagnosis alarms work in WaitData (p-net enables its
+  alarm transmitter at the ApplicationReady confirmation); PrmBegin, the
+  plug handover and the system-redundancy acknowledges wait for Data.
+- **device**: the output data hold time starts with the first qualifying
+  output frame. An AR without one now ends with `pnio.AbortCMITimeout` when
+  its CM activity timeout expires, instead of `pnio.AbortConsumerDHT` one
+  data hold time after Data.
 - **device**: the CM activity timer runs through WaitData and stops at
-  Data. Every record read or write of the AR restarts it (p-net,
-  src/device/pf_cmsm.c); before, it was a fixed deadline from the Connect.
+  Data. A Read (also a ReadImplicit that targets the AR), Write or Control
+  request of the AR stops it, and its response restarts it with the full
+  timeout, so a slow record handler does not expire it. Before, it was a
+  fixed deadline from the Connect.
+- **device**: a read of index 0xFBFF returns no data and no error, as the
+  trigger read. Before, it went to `Handler.ReadRecord`.
 - **controller**: the input data hold time starts with the device's first
-  input frame. Without one, the AR fails `ActivityTimeout` after the
-  ApplicationReady with `profinet.ErrTimeout` ("no input frame within the
-  activity timeout"), instead of one data hold time after it.
+  qualifying input frame. Without one, the AR fails `ActivityTimeout` after
+  the ApplicationReady with `profinet.ErrTimeout` ("no valid input frame
+  within the activity timeout"), instead of one data hold time after it. A
+  device that sends only primary frames without DataValid now fails the
+  same way, or with "input data hold time expired" once in Running.
 
 ### Tests
 
-- device: WaitData until the first output frame and the data hold time
-  from it (`TestWaitData`), the CM activity timeout in WaitData, an invalid
-  frame that does not end WaitData, the timer restarted by reads and
-  writes, alarms in WaitData, and a declared profile record at 0xB100 in
-  `TestRecords`. controller: the input data hold time from the first frame
-  and the bound without one. rt: `Consumer.WaitFirstFrame`.
+- rt: `TestConsumerFrameGuard` covers an invalid first frame followed by
+  silence, valid frames followed by a stream of invalid primary frames, and
+  backup frames with and without DataValid. `TestConsumerWaitFirstFrame`
+  covers `Consumer.WaitFirstFrame`.
+- device:
+  - WaitData until the first output frame and the data hold time from it
+    (`TestWaitData`), and the CM activity timeout in WaitData.
+  - Invalid primary frames followed by silence keep WaitData
+    (`TestWaitDataInvalidFirstFrame`); in Data, a stream of them ends the
+    AR (`TestInvalidFramesAfterData`).
+  - Backup frames without DataValid reach Data and hold it
+    (`TestWaitDataBackup`).
+  - Record reads and writes restart the timer. A read and a write that
+    take longer than the timeout do not expire it (`TestCMISlowRecord`),
+    and neither do trigger reads (`TestCMITriggerRead`).
+  - Alarms in WaitData, and a declared profile record at 0xB100 in
+    `TestRecords`.
+- controller: the input data hold time from the first frame, the bound
+  without one, and invalid input frames before and after Running
+  (`TestInvalidInputFrames`).
 - device: `TestConnectResources` no longer opens all 65534 alarm
   endpoints, one goroutine each, to exhaust the alarm references. Under
   `-race` it took about 2.4 GB, and the Extended workflow's stress job
@@ -101,17 +135,30 @@ changes (Breaking, below; [docs/upgrading.md](docs/upgrading.md)).
 
 ### Notes
 
+- Sources: the draft PN-AL-Protocol V2.4MU5 (March 2024, marked IEC CD
+  61158-6-10), read in a publicly readable copy. The tables used are CPM
+  Table 240 (FRUN: no data hold time before the first frame), Table 247
+  (the frame guard), CMDEV Table 1160 (WDATA) and CMSM Table 1188
+  (requests stop the CM activity timer, responses start it). The current
+  published edition of IEC 61158-6-10 was not checked. LIMITATIONS.md
+  (Timing) gives the details.
+- rt-labs p-net differs on two points, at the revision profinet-interop
+  builds (ea5e554) and on its `public` branch (67301c5).
+  - `src/common/pf_cpm_driver_sw.c` computes the draft's reload condition
+    (valid or backup) but drops every frame without DataValid first, so a
+    backup frame without DataValid does not reload the data hold time
+    there. go-profinet follows the draft.
+  - `src/device/pf_cmsm.c` restarts the CM activity timer when a read or
+    write arrives, not at its response.
 - Records in a profile's range 0xB000–0xBFFF (IO-Link port parameters at
   0xB100, the other half of issue #148) have been accepted since v0.22.0
   (#109); the reporter's fork predates it.
 - The issue proposed an opt-in `HoldFromFirstFrame` (reporter's fork,
-  Fab21-Hochschule-Dusseldorf/go-profinet 69975c3). It is not adopted:
-  p-net starts the data hold time with the first frame as its normal
-  behaviour, so it is the default here, with the
-  WaitData state and the CM activity timer handover that an option alone
+  Fab21-Hochschule-Dusseldorf/go-profinet 69975c3). It is not adopted: the
+  state machines start the data hold time with the first frame as normal
+  behaviour, so it is the default here. That default comes with the
+  WaitData state and the CM activity timer handover, which an option alone
   would have missed.
-- The standard's text was not read; LIMITATIONS.md (Timing) says what the
-  behaviour rests on.
 
 ---
 

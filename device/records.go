@@ -36,7 +36,6 @@ func isDAP(slot, subslot uint16) bool { return slot == 0 && subslot == model.Sub
 // readRecord serves one record. a is nil for an implicit read without a
 // target AR.
 func (d *Device) readRecord(ctx context.Context, a *ar, q pnio.ReadReq) ([]byte, error) {
-	a.restartCMI()
 	start := time.Now()
 	b, err := d.readRecordData(ctx, a, q)
 	d.met.OnRecord(a.controllerName(), "read", uint16(q.Index), time.Since(start), err)
@@ -103,6 +102,10 @@ func (d *Device) readRecordData(ctx context.Context, a *ar, q pnio.ReadReq) ([]b
 		default:
 			return im.IM4.Append(nil), nil
 		}
+	case pnio.IndexCMTrigger:
+		// The read itself is the activity: its request held the CM
+		// activity timer and its response restarts it (serve.go).
+		return nil, nil
 	case pnio.IndexIM0Filter:
 		return d.im0Filter(), nil
 	case pnio.IndexRealIdentAPI, pnio.IndexRealIdentAR, pnio.IndexRealIdentSlot, pnio.IndexRealIdentSubslot:
@@ -171,7 +174,6 @@ func (d *Device) readRecordData(ctx context.Context, a *ar, q pnio.ReadReq) ([]b
 
 // writeRecord serves one write.
 func (d *Device) writeRecord(ctx context.Context, a *ar, q pnio.WriteReq, data []byte) error {
-	a.restartCMI()
 	start := time.Now()
 	err := d.writeRecordData(ctx, a, q, data)
 	d.met.OnRecord(a.controllerName(), "write", uint16(q.Index), time.Since(start), err)

@@ -78,6 +78,7 @@ func (d *Device) requestAbort(a *ar, reason pnio.AbortReason, notify bool) <-cha
 	a.notify = notify
 	if a.cmiTimer != nil {
 		a.cmiTimer.Stop()
+		a.cmiTimer = nil
 	}
 	for _, ch := range a.ackWait {
 		close(ch)

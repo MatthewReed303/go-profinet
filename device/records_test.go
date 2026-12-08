@@ -238,8 +238,12 @@ func TestRecords(t *testing.T) {
 	_, err = read(3, 1, 0x7777)
 	rwCode(err, pnio.RWInvalidIndex, 0)
 	// An unknown index of the device range goes to the handler too.
-	_, err = read(0, 0, 0xFBFF)
+	_, err = read(0, 0, 0xFBF0)
 	rwCode(err, pnio.RWInvalidIndex, 0)
+	// The trigger read is the device's: no data, no error.
+	if b, err := read(0, 0, pnio.IndexCMTrigger); err != nil || len(b) != 0 {
+		t.Fatalf("trigger read: % x %v", b, err)
+	}
 	if err := write(3, 1, 0x7000, []byte("x")); err != nil {
 		t.Fatal(err)
 	}

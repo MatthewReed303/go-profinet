@@ -368,18 +368,21 @@ type ConsumerConfig struct {
 	// Src is the provider's MAC address; frames from other addresses are
 	// counted and dropped. Zero accepts any source.
 	Src ethernet.MAC
-	// Watchdog is the data hold time: once the first frame arrived, the
-	// consumer expires when no valid frame arrives for this long.
+	// Watchdog is the data hold time: once the first qualifying frame
+	// arrived, the consumer expires when no qualifying frame arrives for
+	// this long. A frame qualifies when its DataStatus is valid or backup;
+	// a primary frame without DataValid does not ([ConsumerStats.Invalid]).
 	Watchdog time.Duration
-	// StartupGrace bounds the wait for the first frame: providers start
-	// at different points of the AR establishment (p-net, for one, only
-	// after ApplicationReady). Zero waits without bound; the AR's own
+	// StartupGrace bounds the wait for the first qualifying frame:
+	// providers start at different points of the AR establishment (p-net,
+	// for one, only after ApplicationReady). Zero waits without bound; the AR's own
 	// timeouts then apply.
 	StartupGrace time.Duration
 }
 
 // ConsumerStats are the counters of a [Consumer].
 type ConsumerStats struct {
+	// Received counts the qualifying frames taken.
 	Received uint64
 	// Stale counts frames whose cycle counter did not advance (duplicates
 	// and reordered frames).
@@ -388,6 +391,9 @@ type ConsumerStats struct {
 	Malformed uint64
 	// WrongSource counts frames from another MAC address.
 	WrongSource uint64
+	// Invalid counts primary frames without DataValid: they do not
+	// count as received and do not reload the data hold time.
+	Invalid uint64
 	// Expired counts watchdog expiries.
 	Expired uint64
 	// LastCounter is the cycle counter of the last accepted frame.
@@ -433,7 +439,7 @@ type Consumer struct {
 	out []byte
 
 	received, stale, malformed, wrongSrc, expiries atomic.Uint64
-	overrun, failed                                atomic.Uint64
+	invalid, overrun, failed                       atomic.Uint64
 }
 
 func init() {
@@ -447,7 +453,7 @@ func init() {
 }
 
 // NewConsumer returns a consumer. Its startup grace starts now; the data
-// hold watchdog with the first frame.
+// hold watchdog with the first qualifying frame.
 func NewConsumer(cfg ConsumerConfig) *Consumer {
 	return &Consumer{cfg: cfg, data: make([]byte, cfg.DataLength), scratch: make([]byte, cfg.DataLength), lastRx: time.Now(),
 		box: make([]byte, cfg.DataLength), out: make([]byte, cfg.DataLength)}
@@ -570,6 +576,17 @@ func (c *Consumer) accept(f *ethernet.Frame, now time.Time) (inline, app func([]
 		c.stale.Add(1)
 		return nil, nil, 0, false
 	}
+	// A primary frame without DataValid fails the frame guard: it
+	// neither starts nor reloads the data hold time, and its C_SDU,
+	// status and cycle counter are not taken. A backup frame qualifies
+	// with or without DataValid (PN-AL-Protocol V2.4MU5 draft, Table
+	// 247). p-net computes the same reload condition but drops every
+	// frame without DataValid first, backup frames included
+	// (src/common/pf_cpm_driver_sw.c, ea5e554 and public 67301c5).
+	if !fr.DataStatus.Valid() && fr.DataStatus.Primary() {
+		c.invalid.Add(1)
+		return nil, nil, 0, false
+	}
 	if fr.DataStatus&IgnoreDataStatus == 0 {
 		copy(c.data, fr.Data)
 		c.status = fr.DataStatus
@@ -630,7 +647,7 @@ func (c *Consumer) WaitFirstFrame(now time.Time) {
 }
 
 // Read calls fn with the newest C_SDU and DataStatus under the consumer's
-// lock. ok is false until the first frame arrived.
+// lock. ok is false until the first qualifying frame arrived.
 func (c *Consumer) Read(fn func(cSDU []byte, s DataStatus)) (ok bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -648,6 +665,7 @@ func (c *Consumer) Stats() ConsumerStats {
 		Stale:       c.stale.Load(),
 		Malformed:   c.malformed.Load(),
 		WrongSource: c.wrongSrc.Load(),
+		Invalid:     c.invalid.Load(),
 		Expired:     c.expiries.Load(),
 		LastCounter: last,
 		Overrun:     c.overrun.Load(),

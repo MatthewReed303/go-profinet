@@ -6,12 +6,12 @@ What an application changes when it moves to a release whose notes have a
 ## v0.32.0
 
 The Go API is compatible (additions only). Cyclic data starts with the
-peer's first frame (issue #148).
+peer's first qualifying frame (valid or backup) (issue #148).
 
 ### device
 
 - An IOCAR has a new state between ApplicationReadyPending and Data:
-  `ARStateWaitData`, until the controller's first output frame arrives. A
+  `ARStateWaitData`, until the controller's first qualifying output frame arrives. A
   switch over `ARState` that lists every state needs a case for it; code
   that waits for `ARStateData` needs no change. A handler sees
   ApplicationReadyPending → WaitData → Data, or ApplicationReadyPending →
@@ -20,17 +20,29 @@ peer's first frame (issue #148).
   `pnio.AbortCMITimeout` after its CM activity timeout
   (ActivityTimeoutFactor × 100 ms), not with `pnio.AbortConsumerDHT` one
   data hold time after Data.
-- The CM activity timer is restarted by every record read or write of the
-  AR, so a controller that keeps reading during startup keeps its AR.
+- A Read, Write or Control request of the AR holds the CM activity timer
+  and its response restarts it, so a controller that keeps reading during
+  startup keeps its AR, and a slow record handler does not expire it.
+- A read of index 0xFBFF (the trigger read) returns no data and no error
+  and no longer reaches `Handler.ReadRecord`.
 - A test that plays the controller by hand sends an output frame after
   the ApplicationReady, or waits for `ARStateWaitData` instead of
   `ARStateData`.
 
 ### controller
 
-- A device that sends no input frame after the ApplicationReady fails
-  after `ActivityTimeout` (default 10 s) with `profinet.ErrTimeout`, not
-  after one data hold time.
+- A device that sends no valid input frame after the ApplicationReady
+  fails after `ActivityTimeout` (default 10 s) with `profinet.ErrTimeout`,
+  not after one data hold time.
+
+### rt
+
+- `rt.Consumer` drops primary frames without DataValid
+  (`ConsumerStats.Invalid`): they do not reload the data hold time, do not
+  count in `Received`, and do not reach `OnUpdate` or `Read`. Code that
+  watched `OnUpdate` for the DataValid bit to drop sees only valid and
+  backup frames; a provider that keeps sending invalid primary frames now
+  lets its consumer expire.
 
 ## v0.31.0
 

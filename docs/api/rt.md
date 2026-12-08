@@ -169,7 +169,7 @@ Consumer receives the cyclic frames of one IOCR, keeps the newest C\_SDU and wat
 func NewConsumer(cfg ConsumerConfig) *Consumer
 ```
 
-NewConsumer returns a consumer. Its startup grace starts now; the data hold watchdog with the first frame.
+NewConsumer returns a consumer. Its startup grace starts now; the data hold watchdog with the first qualifying frame.
 
 #### func (Consumer) Arm
 
@@ -217,7 +217,7 @@ OnUpdate registers a function called with the accepted C\_SDUs and their DataSta
 func (c *Consumer) Read(fn func(cSDU []byte, s DataStatus)) (ok bool)
 ```
 
-Read calls fn with the newest C\_SDU and DataStatus under the consumer's lock. ok is false until the first frame arrived.
+Read calls fn with the newest C\_SDU and DataStatus under the consumer's lock. ok is false until the first qualifying frame arrived.
 
 #### func (Consumer) SetSource
 
@@ -252,12 +252,14 @@ type ConsumerConfig struct {
 	// Src is the provider's MAC address; frames from other addresses are
 	// counted and dropped. Zero accepts any source.
 	Src ethernet.MAC
-	// Watchdog is the data hold time: once the first frame arrived, the
-	// consumer expires when no valid frame arrives for this long.
+	// Watchdog is the data hold time: once the first qualifying frame
+	// arrived, the consumer expires when no qualifying frame arrives for
+	// this long. A frame qualifies when its DataStatus is valid or backup;
+	// a primary frame without DataValid does not ([ConsumerStats.Invalid]).
 	Watchdog time.Duration
-	// StartupGrace bounds the wait for the first frame: providers start
-	// at different points of the AR establishment (p-net, for one, only
-	// after ApplicationReady). Zero waits without bound; the AR's own
+	// StartupGrace bounds the wait for the first qualifying frame:
+	// providers start at different points of the AR establishment (p-net,
+	// for one, only after ApplicationReady). Zero waits without bound; the AR's own
 	// timeouts then apply.
 	StartupGrace time.Duration
 }
@@ -269,6 +271,7 @@ ConsumerConfig configures a [Consumer](#type-consumer).
 
 ```go
 type ConsumerStats struct {
+	// Received counts the qualifying frames taken.
 	Received uint64
 	// Stale counts frames whose cycle counter did not advance (duplicates
 	// and reordered frames).
@@ -277,6 +280,9 @@ type ConsumerStats struct {
 	Malformed uint64
 	// WrongSource counts frames from another MAC address.
 	WrongSource uint64
+	// Invalid counts primary frames without DataValid: they do not
+	// count as received and do not reload the data hold time.
+	Invalid uint64
 	// Expired counts watchdog expiries.
 	Expired uint64
 	// LastCounter is the cycle counter of the last accepted frame.

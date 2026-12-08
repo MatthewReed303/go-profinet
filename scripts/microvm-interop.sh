@@ -59,27 +59,51 @@ PROFINET_INTEROP_OTFNODE=$out/otfnode PROFINET_INTEROP_RESULTS=$results PROFINET
     $out/interop.test -test.count=1 -test.timeout=20m -test.v -test.run "\$1" 2>&1 | tee $out/test.log
 grep -q '^PASS\$' $out/test.log && echo MICROVM-OK
 GUEST
-failed=()
-for run in "$@"; do
-    echo "::group::micro-VM: $run"
-    start=$(date +%s)
+# boot runs one micro-VM for the pattern $1; its console goes to $out/log.
+boot() {
+    status=0
     # --verbose keeps the guest kernel's console: a guest that never reaches
     # guest.sh otherwise leaves no trace at all.
-    status=0
     vng --verbose --run "$kernel" --root / --user root --memory 8G --cpus "$(nproc)" \
         --rwdir "$out" --rwdir "$results" \
-        --exec "bash $out/guest.sh '$run'" 2>&1 | tee "$out/log" || status=${PIPESTATUS[0]}
-    echo "micro-VM run took $(( $(date +%s) - start )) s, vng exit status $status"
+        --exec "bash $out/guest.sh '$1'" 2>&1 | tee "$out/log" || status=${PIPESTATUS[0]}
+}
+# hoststate prints what the host looks like after a failed micro-VM.
+hoststate() {
+    echo "::group::host state after the failed micro-VM: $1"
+    free -m || true
+    pgrep -a 'qemu|virtiofsd' || echo "no qemu or virtiofsd left"
+    sudo -n dmesg 2>/dev/null | tail -n 60 || true
     echo "::endgroup::"
-    if ! grep -q MICROVM-OK "$out/log"; then
-        failed+=("$run")
-        grep -q '^guest kernel ' "$out/log" || echo "::error::micro-VM $run: the guest never ran guest.sh (vng exit status $status)"
-        echo "::group::host state after the failed micro-VM: $run"
-        free -m || true
-        pgrep -a 'qemu|virtiofsd' || echo "no qemu or virtiofsd left"
-        sudo -n dmesg 2>/dev/null | tail -n 60 || true
+}
+# A micro-VM whose guest never ran guest.sh failed before any test did:
+# QEMU on the hosted runners has crashed while the guest enumerated its PCI
+# devices (qemu-system-x86_64 segfault, vng exit status 255). Such a boot
+# is retried, at most boots times in all; a guest that ran guest.sh is
+# never retried, so a test that fails fails the run.
+boots=3
+failed=()
+for run in "$@"; do
+    for attempt in $(seq "$boots"); do
+        echo "::group::micro-VM: $run (boot $attempt of at most $boots)"
+        start=$(date +%s)
+        boot "$run"
+        echo "micro-VM run took $(( $(date +%s) - start )) s, vng exit status $status"
         echo "::endgroup::"
-    fi
+        grep -q MICROVM-OK "$out/log" && break
+        if grep -q '^guest kernel ' "$out/log"; then
+            failed+=("$run")
+            hoststate "$run"
+            break
+        fi
+        hoststate "$run"
+        if [ "$attempt" -lt "$boots" ]; then
+            echo "::warning::micro-VM $run: the guest never ran guest.sh (vng exit status $status); booting again"
+        else
+            echo "::error::micro-VM $run: the guest never ran guest.sh in $boots boots (vng exit status $status)"
+            failed+=("$run")
+        fi
+    done
 done
 if [ ${#failed[@]} -gt 0 ]; then
     echo "failed: ${failed[*]}" >&2

@@ -136,16 +136,24 @@ asked the device to accept (DataHoldFactor × the output cycle). A watchdog or d
 controller, a CM activity timeout or a DCP reset closes an AR.
 
 An IOCAR goes Parameterizing → ApplicationReadyPending → WaitData → Data.
-After the controller confirms the ApplicationReady, it goes to Data once
-the controller's first output frame has arrived (a frame whose DataStatus
-is valid, or from a backup), and waits in WaitData until then. The output
-data hold time starts with that frame. The CM activity timer runs from the
-Connect until Data, every record read or write restarts it, and its expiry
-ends the AR with `pnio.AbortCMITimeout`, also in WaitData. Alarms may go
-out in WaitData. This follows rt-labs p-net (src/device/pf_cmdev.c WDATA,
-src/device/pf_cmsm.c, src/common/pf_cpm_driver_sw.c FRUN), not the
-standard's text; before v0.32.0 the device went to Data at the
-ApplicationReady and started the data hold time there (issue #148).
+After the controller confirms the ApplicationReady, the AR goes to Data
+once the controller's first qualifying output frame has arrived, and waits
+in WaitData until then. A frame qualifies when its DataStatus is valid or
+backup. A primary frame without DataValid does not qualify: it neither
+moves the AR nor starts or reloads the output data hold time.
+
+The output data hold time starts with the first qualifying frame. The CM
+activity timer runs from the Connect until Data. A Read, Write or Control
+request of the AR stops it, and the response restarts it with the full
+timeout. A read of 0xFBFF (the trigger read) returns no data and serves
+only to restart the timer. Its expiry ends the AR with
+`pnio.AbortCMITimeout`, also in WaitData. Alarms may go out in WaitData.
+
+This follows the draft PN-AL-Protocol V2.4MU5 (CPM, CMDEV and CMSM) and
+rt-labs p-net; [LIMITATIONS.md](../LIMITATIONS.md#timing) states where the
+two differ and what was not checked. Before v0.32.0 the device went to
+Data at the ApplicationReady and started the data hold time there (issue
+#148).
 
 ### Shared device
 
