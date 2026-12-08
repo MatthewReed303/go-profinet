@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"math"
 	"net"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -583,5 +585,132 @@ func TestAlarmData(t *testing.T) {
 	defer h.mu.Unlock()
 	if len(h.acks) != 1 {
 		t.Fatalf("acks %+v", h.acks)
+	}
+}
+
+// TestRecordOutputData: RecordOutputDataObjectElement (0x8029) follows the
+// output image: zero data, IOPS and IOCS BAD and substitute values active
+// before an AR, the controller's data with both GOOD in Data, active again
+// when the controller's IOPS is BAD, and the last data with both BAD once
+// the AR is gone. Its SubstituteValue states mode zero with zero data.
+func TestRecordOutputData(t *testing.T) {
+	n := newNet(t)
+	d, _ := n.device(nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	read := func(slot, subslot uint16) (pnio.RecordOutputData, error) {
+		t.Helper()
+		b, err := d.readRecord(ctx, nil, pnio.ReadReq{Slot: slot, Subslot: subslot, Index: pnio.IndexRecordOutputData})
+		if err != nil {
+			return pnio.RecordOutputData{}, err
+		}
+		if !blockLenOK(b) {
+			t.Fatalf("block length of %x", b)
+		}
+		blk, rest, err := pnio.ReadBlock(b)
+		if err != nil || len(rest) != 0 {
+			t.Fatalf("%x: %v, %d trailing", b, err, len(rest))
+		}
+		return pnio.DecodeRecordOutputData(blk)
+	}
+	check := func(what string, r pnio.RecordOutputData, active uint16, iocs, iops uint8, data []byte) {
+		t.Helper()
+		want := pnio.RecordOutputData{
+			SubstituteActive: active, IOCS: []byte{iocs}, Data: data, IOPS: []byte{iops},
+			Substitute: &pnio.SubstituteValue{Mode: pnio.SubstituteZero, IOCS: []byte{iocs}, Data: make([]byte, len(data)), IOPS: []byte{iops}},
+		}
+		if !reflect.DeepEqual(r, want) {
+			t.Fatalf("%s:\n got %+v %+v\nwant %+v %+v", what, r, r.Substitute, want, want.Substitute)
+		}
+	}
+	r, err := read(2, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("before an AR", r, 1, pnio.IOxSBad, pnio.IOxSBad, make([]byte, 4))
+	// Input-only and absent submodules have no output data.
+	for _, s := range [][2]uint16{{1, 1}, {9, 1}} {
+		_, err := read(s[0], s[1])
+		wantStatus(t, err, pnio.RWInvalidSlot, 0)
+	}
+
+	cn := n.node("192.168.0.1")
+	ctrl, err := controller.New(controller.Config{Mux: cn.mux, ListenPacket: cn.stack.ListenPacket, StationName: "plc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ctrl.Close() }()
+	cd, err := ctrl.AddDevice(controller.DeviceConfig{StationName: "dut", Model: testModel(), ReductionRatio: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cd.WaitState(ctx, controller.StateRunning); err != nil {
+		t.Fatal(err)
+	}
+	waitAR(t, d, cd.ARUUID(), ARStateData)
+	if err := cd.SetOutput(2, 1, []byte{0xa5, 0, 0, 1}, pnio.IOxSGood); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, 5*time.Second, "output in the image", func() bool {
+		out, iops, _ := d.Output(2, 1)
+		return bytes.Equal(out, []byte{0xa5, 0, 0, 1}) && iops == pnio.IOxSGood
+	})
+	if r, err = read(2, 1); err != nil {
+		t.Fatal(err)
+	}
+	check("in Data", r, 0, pnio.IOxSGood, pnio.IOxSGood, []byte{0xa5, 0, 0, 1})
+	// Over the wire, as the controller reads it in its AR.
+	b, err := cd.ReadRecord(ctx, controller.Record{Slot: 2, Subslot: 1, Index: pnio.IndexRecordOutputData}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blk, _, _ := pnio.ReadBlock(b)
+	if r, err = pnio.DecodeRecordOutputData(blk); err != nil {
+		t.Fatal(err)
+	}
+	check("read by the controller", r, 0, pnio.IOxSGood, pnio.IOxSGood, []byte{0xa5, 0, 0, 1})
+
+	// The controller's IOPS BAD: substitute values active.
+	if err := cd.SetOutput(2, 1, []byte{0, 0, 0, 2}, pnio.IOxSBad); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, 5*time.Second, "IOPS BAD in the image", func() bool {
+		_, iops, _ := d.Output(2, 1)
+		return iops == pnio.IOxSBad
+	})
+	if r, err = read(2, 1); err != nil {
+		t.Fatal(err)
+	}
+	check("IOPS BAD", r, 1, pnio.IOxSGood, pnio.IOxSBad, []byte{0, 0, 0, 2})
+
+	// Once the AR is gone: the last data, IOPS and IOCS BAD.
+	id := cd.ARUUID()
+	_ = ctrl.Close()
+	waitAR(t, d, id, ARStateClosed)
+	eventually(t, 2*time.Second, "no owner", func() bool {
+		r, err := read(2, 1)
+		return err == nil && r.IOCS[0] == pnio.IOxSBad
+	})
+	if r, err = read(2, 1); err != nil {
+		t.Fatal(err)
+	}
+	check("after the release", r, 1, pnio.IOxSBad, pnio.IOxSBad, []byte{0, 0, 0, 2})
+}
+
+// Output data too long for a block (the data twice, in the element and its
+// SubstituteValue) is refused rather than given a truncated BlockLength.
+func TestRecordOutputTooLong(t *testing.T) {
+	d := &Device{outputs: map[key]*ioData{{1, 1}: {data: make([]byte, (math.MaxUint16-32)/2+1)}}, owner: map[key]*ar{}}
+	if _, err := d.recordOutput(pnio.ReadReq{Slot: 1, Subslot: 1}); !errors.Is(err, profinet.ErrInvalidConfig) {
+		t.Fatalf("err %v", err)
+	}
+	d.outputs[key{1, 1}].data = make([]byte, (math.MaxUint16-32)/2)
+	b, err := d.recordOutput(pnio.ReadReq{Slot: 1, Subslot: 1})
+	if err != nil || !blockLenOK(b) {
+		t.Fatalf("longest: %v", err)
+	}
+	blk, _, _ := pnio.ReadBlock(b)
+	if _, err := pnio.DecodeRecordOutputData(blk); err != nil {
+		t.Fatalf("longest decoded: %v", err)
 	}
 }

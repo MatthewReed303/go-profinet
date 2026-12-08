@@ -435,13 +435,16 @@ data (PACKET_AUXDATA).
   again, as p-net does not resend a refused alarm; the diagnosis records
   stay authoritative. A refusal the caller still waits for is owed and
   retried (go-profinet's rule since v0.25.0, kept).
-- The output image record RecordOutputDataObjectElement (0x8029) is not
-  served: a read is refused with invalid index (PNIO status DE 80 B0 00).
-  RecordInputDataObjectElement (0x8028) is served. profinet-rs reads both
-  before it takes over a submodule and again for its safe shutdown; against
-  go-profinet it runs with `--tolerate-missing-io-records` and reports the
-  shutdown as unverified (`TestProfinetRsController`). Serving 0x8029 would
-  lift it.
+- RecordOutputDataObjectElement (0x8029, since v0.33.0) reports the
+  output image as the device holds it: the last data and IOPS of the AR
+  that owns the submodule, the device's IOCS (GOOD while an AR owns it)
+  and SubstituteActiveFlag 1 unless both are GOOD, the definition TI's
+  PROFINET device API gives (p-net always reports 0). go-profinet applies
+  no substitute value itself: what outputs do while their IOPS is BAD is
+  the application's (`Device.Output` reports the IOPS). The record's
+  SubstituteValue block therefore states SubstitutionMode zero with zero
+  data; there is no setting for another mode or a replacement value. The
+  standard's text on substitution was not read.
 - The LLDP TTL of 21 s is p-net v2.0.0's (its release notes cite the
   PROFINET test specification, which go-profinet has not read).
 
@@ -493,7 +496,7 @@ its worker until it returns.
 ## Verification
 
 - Interoperability is verified against four open PROFINET implementations
-  (p-net, pnio-rs, profinet-py, pnio-dcp), and locally against profinet-rs,
+  (p-net, pnio-rs, profinet-py, pnio-dcp), and against profinet-rs,
   a Rust port of profinet-py (not independent of it), two MRP implementations (umrp;
   microchip-ung/mrp on the Linux kernel's bridge MRP, in micro-VMs), an
   SNMP manager (Net-SNMP) and two decoders (scapy, Wireshark). There is no

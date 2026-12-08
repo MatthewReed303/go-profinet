@@ -139,6 +139,8 @@ func (d *Device) readRecordData(ctx context.Context, a *ar, q pnio.ReadReq) ([]b
 		return d.diagnosis(q), nil
 	case pnio.IndexRecordInputData:
 		return d.recordInput(a, q)
+	case pnio.IndexRecordOutputData:
+		return d.recordOutput(q)
 	case pnio.IndexPDPortDataReal:
 		for _, p := range d.portData() {
 			if p.Slot == q.Slot && p.Subslot == q.Subslot {
@@ -525,6 +527,65 @@ func (d *Device) recordInput(a *ar, q pnio.ReadReq) ([]byte, error) {
 	b = binary.BigEndian.AppendUint16(b, dl)
 	b = append(b, data...)
 	return b, nil
+}
+
+// recordOutput answers RecordOutputDataObjectElement (0x8029): the output
+// data of a submodule as the device holds it, with the controller's
+// provider status and the device's consumer status, and a SubstituteValue
+// block (the layout of p-net's pf_put_output_data, pnio.RecordOutputData).
+//
+// The data and IOPS are the last ones received from the AR that owns the
+// submodule (storeOutputs; zero and BAD before the first frame, BAD once
+// the AR is gone). The IOCS is GOOD while an AR owns the submodule, as the
+// device sends it in that AR's input frames (fillInputs), BAD otherwise.
+// SubstituteActiveFlag is 1 unless both are GOOD, as TI's PROFINET device
+// API defines it ("substitute value active, IOXS are not GOOD"); p-net
+// always reports 0.
+//
+// go-profinet applies no substitute value itself: what the outputs do while
+// the IOPS is BAD is the application's (Device.Output reports the IOPS).
+// The SubstituteValue block therefore states SubstitutionMode zero with
+// zero data, the mode that claims no value of the application's. p-net
+// sends mode zero too, with the last data as the substitute data, and marks
+// substitution as not supported; the standard's text was not read.
+func (d *Device) recordOutput(q pnio.ReadReq) ([]byte, error) {
+	k := key{q.Slot, q.Subslot}
+	d.imgMu.RLock()
+	out, ok := d.outputs[k]
+	var data []byte
+	var iops, iocs uint8
+	if ok {
+		data = append([]byte(nil), out.data...)
+		iops = out.iops
+		iocs = pnio.IOxSBad
+		if d.owner[k] != nil {
+			iocs = pnio.IOxSGood
+		}
+	}
+	d.imgMu.RUnlock()
+	if !ok {
+		return nil, rwErr(pnio.RWInvalidSlot)
+	}
+	// The block holds the data twice, in the element and in the
+	// SubstituteValue; the model bounds a submodule's data to 1439 octets.
+	if len(data) > (math.MaxUint16-32)/2 {
+		return nil, fmt.Errorf("device: output %d/%d: %w: %d octets exceed a block", q.Slot, q.Subslot, profinet.ErrInvalidConfig, len(data))
+	}
+	r := pnio.RecordOutputData{
+		IOCS: []byte{iocs},
+		Data: data,
+		IOPS: []byte{iops},
+		Substitute: &pnio.SubstituteValue{
+			Mode: pnio.SubstituteZero,
+			IOCS: []byte{iocs},
+			Data: make([]byte, len(data)),
+			IOPS: []byte{iops},
+		},
+	}
+	if iocs != pnio.IOxSGood || iops != pnio.IOxSGood {
+		r.SubstituteActive = 1
+	}
+	return r.Append(nil), nil
 }
 
 // storeRecord keeps the value of a modeled record once the Handler

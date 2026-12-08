@@ -122,7 +122,10 @@ A record request is addressed by (API, slot, subslot). The device answers
 a slot or subslot it does not have with "invalid slot/subslot"
 (`pnio.RWInvalidSlot`), and an API that is not the addressed submodule's
 (index below 0xC000) or that no submodule of the device has (the other
-indices) with "invalid area/API" (`pnio.RWInvalidArea`).
+indices) with "invalid area/API" (`pnio.RWInvalidArea`). RecordInputData
+(0x8028) of a submodule without input data and RecordOutputData (0x8029,
+v0.33.0) of one without output data are answered with "invalid
+slot/subslot" too; a write of either, "invalid index".
 
 The CIM SNMP records (`device.SNMPConfig.Adjustable`, v0.28.0): on another
 submodule than the interface, "invalid index" (`pnio.RWInvalidIndex`); a
@@ -135,6 +138,14 @@ letters, digits, `.` and `-`, or one that starts or ends with `.` or
 (`pnio.RWInvalidParameter`); a `Config.Store` that fails, "write error"
 (`pnio.RWWriteError`), and the access is unchanged. A DCP ResetToFactory
 whose SNMP access cannot be stored is answered with "resource error".
+
+`pnio.DecodeRecordOutputData` (v0.33.0) returns `ErrMalformed` for a block
+of another type, a length beyond the body, octets after the element that
+are not a SubstituteValue block, or a SubstituteValue whose data item has
+other lengths than the element's, and `ErrUnsupported` for a version
+other than 1.0 of either block. `RecordOutputData.Append` panics with
+`ErrInvalidConfig` for such lengths or for more than 255 octets of IOCS
+or IOPS.
 
 ## Network input
 

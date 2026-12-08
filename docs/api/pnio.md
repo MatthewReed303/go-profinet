@@ -2619,6 +2619,38 @@ func (q *ReadRes) Append(b []byte) []byte
 
 Append appends the block.
 
+### type RecordOutputData
+
+```go
+type RecordOutputData struct {
+	SubstituteActive uint16
+	IOCS             []byte
+	Data             []byte
+	IOPS             []byte
+	Substitute       *SubstituteValue
+}
+```
+
+RecordOutputData is the RecordOutputDataObjectElement block (BlockRecordOutputData, 0x0016), the record of index IndexRecordOutputData (0x8029): a submodule's output data as the device holds it. Its layout, block version 1.0 with SubstituteActiveFlag (Unsigned16), LengthIOCS and LengthIOPS (Unsigned8 each), LengthData (Unsigned16), the data item as IOCS, data and IOPS, then a SubstituteValue block, is the one Wireshark's dissect\_RecordOutputDataObjectElement\_block reads and p-net's pf\_put\_output\_data writes.
+
+SubstituteActive is SubstituteActiveFlag: 0 in normal operation, 1 while substitute values are active, as TI's PROFINET device API defines it (PN\_API\_IOD\_SUBST\_NORMAL "IOXS are GOOD", PN\_API\_IOD\_SUBST\_ACTIVE "IOXS are not GOOD"). Substitute is nil when the block has none.
+
+#### func DecodeRecordOutputData
+
+```go
+func DecodeRecordOutputData(blk RawBlock) (RecordOutputData, error)
+```
+
+DecodeRecordOutputData decodes a RecordOutputDataObjectElement block of version 1.0. Its SubstituteValue block, when present, must be of version 1.0 and carry a data item of the element's lengths.
+
+#### func (RecordOutputData) Append
+
+```go
+func (r *RecordOutputData) Append(b []byte) []byte
+```
+
+Append appends the RecordOutputDataObjectElement block. A Substitute's IOCS, data and IOPS must have the lengths of the element's own, which the block states once; other lengths, or more than 255 octets of IOCS or IOPS, panic with profinet.ErrInvalidConfig, as the other encoders of this package do for lengths their fields cannot express.
+
 ### type SNMPControl
 
 ```go
@@ -2847,6 +2879,45 @@ HasOutput reports whether the type consumes output data.
 ```go
 func (t SubmoduleType) String() string
 ```
+
+### type SubstituteValue
+
+```go
+type SubstituteValue struct {
+	Mode SubstitutionMode
+	IOCS []byte
+	Data []byte
+	IOPS []byte
+}
+```
+
+SubstituteValue is the SubstituteValue block (BlockSubstituteValue, 0x0014) of a RecordOutputDataObjectElement: SubstitutionMode, then the substitute data item as IOCS, data and IOPS, with the lengths of the enclosing element. The layout is p-net's pf\_put\_substitute\_data; Wireshark's dissect\_SubstituteValue\_block reads SubstitutionMode and one IOCS and shows the rest as substitute data.
+
+### type SubstitutionMode
+
+```go
+type SubstitutionMode uint16
+```
+
+SubstitutionMode is the SubstitutionMode of a SubstituteValue block: what a device outputs instead of the controller's data while substitute values are active. Wireshark's PNIO dissector (pn\_io\_substitutionmode) and TI's PROFINET device API (PN\_API\_IOD\_SUBST\_\*) name the same three values; 0x0003 to 0xFFFF are reserved.
+
+```go
+const (
+	SubstituteZero        SubstitutionMode = 0 // the substitute value is zero
+	SubstituteLastValue   SubstitutionMode = 1 // the last output received
+	SubstituteReplacement SubstitutionMode = 2 // a replacement value
+)
+```
+
+Substitution modes.
+
+#### func (SubstitutionMode) String
+
+```go
+func (m SubstitutionMode) String() string
+```
+
+String names the mode.
 
 ### type ValueStatus
 

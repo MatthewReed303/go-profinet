@@ -5,7 +5,9 @@
 package interop
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -43,6 +45,7 @@ type prsReport struct {
 		Values float64 `json:"values"`
 	} `json:"inputs"`
 	Alarms      []map[string]any `json:"alarms"`
+	Warnings    []map[string]any `json:"warnings"`
 	Lines       []map[string]any `json:"lines"`
 	CaptureTick map[string]any   `json:"captureTick"`
 }
@@ -102,8 +105,7 @@ func TestProfinetRsController(t *testing.T) {
 		"--read", "0:1:0xAFF0", "--write", "2:1:0x10:0005", "--read", "2:1:0x10", "--read", "1:1:0x7777",
 		"--implicit", "0:1:0xAFF0",
 		"--gsdml", "/share/otf-dut.xml", "--duration", "3", "--cycle-ms", "32", "--watchdog-factor", "10",
-		"--initial-level", "0xa5", "--prm-write", "2:1:0x10:0007",
-		"--tolerate-missing-io-records"))
+		"--initial-level", "0xa5", "--prm-write", "2:1:0x10:0007"))
 	e.expect("DCP discovery by profinet-rs", r.ok("discover"), "%s; %v", tickNote(r.CaptureTick), r.Steps)
 	e.expect("Device-Access AR (IOSAR) opened by profinet-rs", r.ok("device-access"), "%s", r.errOf("device-access"))
 	e.expect("Read I&M0 over the Device-Access AR", r.ok("read 0:1:0xAFF0") && strings.HasPrefix(r.val("read 0:1:0xAFF0"), "00200038"), "%s %s", r.val("read 0:1:0xAFF0"), r.errOf("read 0:1:0xAFF0"))
@@ -144,6 +146,7 @@ func TestProfinetRsController(t *testing.T) {
 	prsShutdown(e, r, evs)
 	pcap := stop()
 	prsPrmOrder(e, pcap)
+	prsOutputRecordWire(e, pcap)
 	e.oracles(pcap)
 	// What profinet-rs does differently from profinet-py, as tshark
 	// decodes it: one ExpectedSubmoduleBlockReq (0x0104) per slot, each
@@ -161,15 +164,15 @@ func TestProfinetRsController(t *testing.T) {
 	e.expect("tshark fields: profinet-rs's Connect has one ExpectedSubmoduleBlockReq per slot (slots 0 to 3), each with one API", len(fr) == 1 && esb == 4 && len(apis) == 6 && allEqual(apis, "1"), "%d %v %+v", esb, apis, fr)
 }
 
-// prsShutdown checks profinet-rs's commanded safe shutdown of the cyclic
-// AR, in order: the device applies the commanded output A5, then the safe
-// image 00 (the last output it applies), then the AR closes by release, not
-// by abort. profinet-rs verifies the safe image by reading
-// RecordOutputDataObjectElement (0x8029), which go-profinet does not serve
-// (LIMITATIONS.md): that readback is n/a, and the one failure allowed is the
-// 0x8029 read answered with invalid index (0xDE80B000). Any other error, a
-// lost AR or a process that had to be killed fails.
+// prsShutdown checks profinet-rs's takeover and commanded safe shutdown of
+// the cyclic AR, in order: profinet-rs reads RecordOutputDataObjectElement
+// (0x8029) before it drives the output, the device applies the commanded
+// output A5, then the safe image 00 (the last output it applies),
+// profinet-rs reads the safe image back through 0x8029 with substitute
+// values inactive, and the AR closes by release, not by abort. No error, no
+// lost AR and no process that had to be killed.
 func prsShutdown(e *env, r *prsReport, evs []map[string]any) {
+	e.expect("profinet-rs reads the output state (0x8029) before it takes over", !hasWarning(r, "output_record_not_provided"), "%v", r.Warnings)
 	var seq []string
 	for _, ev := range evs {
 		if ev["event"] == "output" && ev["slot"] == 2.0 && ev["subslot"] == 1.0 {
@@ -197,22 +200,13 @@ func prsShutdown(e *env, r *prsReport, evs []map[string]any) {
 	}
 	e.expect("Cyclic AR (IOCARSingle) closed by profinet-rs's release after the safe image", closed > lastOut && reason == pnio.AbortReason(0).String(), "closed at %d after output %d, reason %q", closed, lastOut, reason)
 	var unexpected []map[string]any
-	readbacks := 0
 	for _, l := range r.Lines {
 		switch l["type"] {
-		case "error":
-			if (l["read"] == "safe_shutdown_readback" || l["read"] == "current_output") && strings.Contains(str(l["msg"]), "0xDE80B000") {
-				if l["read"] == "safe_shutdown_readback" {
-					readbacks++
-				}
-				continue
-			}
-			unexpected = append(unexpected, l)
-		case "refused", "transport_error", "ar_lost":
+		case "error", "refused", "transport_error", "ar_lost", "alarm":
 			unexpected = append(unexpected, l)
 		}
 	}
-	e.expect("Safe shutdown: no error besides the 0x8029 reads answered with invalid index", len(unexpected) == 0 && readbacks > 0, "%v", unexpected)
+	e.expect("Safe shutdown without errors", len(unexpected) == 0, "%v", unexpected)
 	var safe map[string]any
 	for _, l := range r.Lines {
 		if l["type"] == "safe_shutdown" {
@@ -221,8 +215,27 @@ func prsShutdown(e *env, r *prsReport, evs []map[string]any) {
 	}
 	_, stopV, _, found := r.step("stop-cyclic")
 	stopM, _ := stopV.(map[string]any)
-	e.expect("profinet-rs ran its safe shutdown to the end and exited unverified (1), not killed", found && safe != nil && safe["verified_safe"] == false && stopM["exit"] == 1.0 && r.ok("cyclic-stats"), "safe %v stop %v", safe, stopM)
-	e.result.na("Safe output image read back by the controller (0x8029)", "go-profinet does not serve RecordOutputDataObjectElement (0x8029); profinet-rs reports an unverified safe shutdown")
+	// The read back record: RecordOutputDataObjectElement of 2:1 with
+	// substitute values inactive, IOCS and IOPS GOOD and the safe image.
+	rb, _ := hex.DecodeString(str(safe["readback_hex"]))
+	blk, _, err := pnio.ReadBlock(rb)
+	var od pnio.RecordOutputData
+	if err == nil {
+		od, err = pnio.DecodeRecordOutputData(blk)
+	}
+	e.expect("Safe output image read back by the controller (0x8029)", found && safe["verified_safe"] == true && stopM["exit"] == 0.0 && r.ok("stop-cyclic") && err == nil &&
+		od.SubstituteActive == 0 && bytes.Equal(od.IOCS, []byte{pnio.IOxSGood}) && bytes.Equal(od.IOPS, []byte{pnio.IOxSGood}) && bytes.Equal(od.Data, []byte{0, 0, 0, 0}),
+		"safe %v stop %v record %+v %v", safe, stopM, od, err)
+}
+
+// hasWarning reports whether profinet-rs printed a warning line with code.
+func hasWarning(r *prsReport, code string) bool {
+	for _, w := range r.Warnings {
+		if w["code"] == code {
+			return true
+		}
+	}
+	return false
 }
 
 // prsPrmOrder checks from the capture that profinet-rs writes the
@@ -250,6 +263,27 @@ func prsPrmOrder(e *env, pcap string) {
 		}
 	}
 	e.expect("tshark fields: parameterisation record written in the cyclic AR between Connect and PrmEnd (same ARUUID)", ar != "" && connect < write && write < prmEnd, "AR %s: Connect %d, Write %d, PrmEnd %d", ar, connect, write, prmEnd)
+}
+
+// prsOutputRecordWire checks, as tshark decodes them, go-profinet's
+// answers to profinet-rs's reads of RecordOutputDataObjectElement (0x8029):
+// each carries SubstituteActiveFlag, the three lengths and a SubstituteValue
+// block with SubstitutionMode 0 (zero); the last, the safe-shutdown read
+// back, has SubstituteActiveFlag 0.
+func prsOutputRecordWire(e *env, pcap string) {
+	fr := e.tsharkFields(pcap, "dcerpc.pkt_type == 2 && pn_io.substitute_active_flag", "pn_io.substitute_active_flag", "pn_io.length_iocs", "pn_io.length_iops", "pn_io.length_data", "pn_io.substitutionmode")
+	ok := len(fr) >= 2
+	for _, f := range fr {
+		if len(f.Fields["pn_io.length_iocs"]) != 1 || f.Fields["pn_io.length_iocs"][0] != "1" || len(f.Fields["pn_io.length_iops"]) != 1 || f.Fields["pn_io.length_iops"][0] != "1" ||
+			len(f.Fields["pn_io.length_data"]) != 1 || f.Fields["pn_io.length_data"][0] != "4" || len(f.Fields["pn_io.substitutionmode"]) != 1 || f.Fields["pn_io.substitutionmode"][0] != "0x0000" {
+			ok = false
+		}
+	}
+	last := ""
+	if len(fr) > 0 && len(fr[len(fr)-1].Fields["pn_io.substitute_active_flag"]) == 1 {
+		last = fr[len(fr)-1].Fields["pn_io.substitute_active_flag"][0]
+	}
+	e.expect("tshark fields: go-profinet's RecordOutputDataObjectElement (0x8029) answers with a SubstituteValue block (mode zero); the safe-shutdown read back has substitute values inactive", ok && last == "0x0000", "%+v", fr)
 }
 
 // TestProfinetRsRejectDCPSet: profinet-rs sets RejectDCPsetRequests in the

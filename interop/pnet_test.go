@@ -74,6 +74,7 @@ func TestPnetController(t *testing.T) {
 		"-write", "0:1:0xAFF1:"+im1Hex, "-read", "0:1:0xAFF1",
 		"-im0", "-param", "1:1:123:01020304", "-read", "1:1:123", "-write", "2:1:125:00000002", "-read", "2:1:125",
 		"-read", "0:1:0xF000", "-read", "0:0x8001:0x802A", "-read", "0:1:0xF841", "-read", "1:1:0x7777", "-write", "1:1:0x7777:00", "-diag",
+		"-read", "2:1:0x8029",
 		"-output", "1:1:0:5a", "-output", "2:1:0:1122334455667788", "-duration", "4s")
 	r := report(t, out)
 	e.expect("DCP Identify by name, Connect, PrmEnd, ApplicationReady (RT_CLASS_1 legacy)", r["running"] == true, "running=%v error=%v", r["running"], r["error"])
@@ -125,6 +126,24 @@ func TestPnetController(t *testing.T) {
 	e.expect("APIData (0xF821) by ReadImplicit (no AR) decoded: API 0", err == nil && slices.Equal(a, []uint32{0}), "%v %v %s", a, err, implData[0xF821])
 	a, err = apis(str(byKey["read 0/1/63521"]["data"]))
 	e.expect("APIData (0xF821) in the AR decoded: API 0", err == nil && slices.Equal(a, []uint32{0}), "%v %v %v", a, err, byKey["read 0/1/63521"])
+	// RecordOutputDataObjectElement (0x8029) as p-net writes it
+	// (pf_put_output_data): p-net reports substitute values as inactive
+	// whatever the status (its "ToDo: Support substitution values") and a
+	// SubstituteValue block of mode 0 with the same data item.
+	od, odErr := func() (pnio.RecordOutputData, error) {
+		b, err := hex.DecodeString(str(byKey["read 2/1/32809"]["data"]))
+		if err != nil {
+			return pnio.RecordOutputData{}, err
+		}
+		blk, _, err := pnio.ReadBlock(b)
+		if err != nil {
+			return pnio.RecordOutputData{}, err
+		}
+		return pnio.DecodeRecordOutputData(blk)
+	}()
+	e.expect("RecordOutputDataObjectElement (0x8029) of p-net decoded: 8 octets of output data and a SubstituteValue block (mode zero)",
+		odErr == nil && od.SubstituteActive == 0 && len(od.IOCS) == 1 && len(od.IOPS) == 1 && len(od.Data) == 8 && od.Substitute != nil && od.Substitute.Mode == pnio.SubstituteZero && len(od.Substitute.Data) == 8,
+		"%+v %+v %v %v", od, od.Substitute, odErr, byKey["read 2/1/32809"])
 	wmr, _ := r["writeMultiple"].(map[string]any)
 	e.expect("WriteMultiple of two records", wmr != nil && wmr["error"] == nil && fmt.Sprint(wmr["status"]) == "[OK OK]" && byKey["read 1/1/124"]["data"] == "0a0b0c0d", "%v %v", wmr, byKey["read 1/1/124"])
 	e.expect("Write I&M1 in the AR, read it back", byKey["write 0/1/45041"]["error"] == nil && byKey["read 0/1/45041"]["data"] == im1Hex, "%v %v", byKey["write 0/1/45041"], byKey["read 0/1/45041"])

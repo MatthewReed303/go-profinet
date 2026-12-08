@@ -250,6 +250,7 @@ func TestRecords(t *testing.T) {
 	rwCode(write(3, 1, 0x7004, []byte("x")), pnio.RWWriteError, 0)
 	rwCode(write(3, 1, 0x7777, []byte("x")), pnio.RWInvalidIndex, 0)
 	rwCode(write(3, 1, pnio.IndexRecordInputData, []byte("x")), pnio.RWInvalidIndex, 0)
+	rwCode(write(2, 1, pnio.IndexRecordOutputData, []byte("x")), pnio.RWInvalidIndex, 0)
 
 	// WriteMultiple.
 	sts, err := p.rc.WriteMultiple(ctx, ar, []controller.WriteItem{

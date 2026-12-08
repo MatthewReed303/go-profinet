@@ -151,6 +151,14 @@ func tooLarge(what string, n int, limit uint64) error {
 	return fmt.Errorf("pnio: %w: %s of %d exceeds %d", profinet.ErrInvalidConfig, what, n, limit)
 }
 
+// len8 returns n, a length, as an 8-bit field.
+func len8(what string, n int) uint8 {
+	if n < 0 || n > math.MaxUint8 {
+		panic(tooLarge(what, n, math.MaxUint8))
+	}
+	return uint8(n)
+}
+
 // len16 returns n, a length or element count, as a 16-bit field.
 func len16(what string, n int) uint16 {
 	if n < 0 || n > math.MaxUint16 {

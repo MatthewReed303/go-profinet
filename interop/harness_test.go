@@ -396,12 +396,16 @@ func (e *env) capture(container, file string) func() string {
 }
 
 // captureOn captures on one interface of a container, with a pcap filter
-// (empty: every frame).
+// (empty: every frame). --immediate-mode hands each frame to tcpdump as it
+// arrives: without it libpcap reads the kernel's TPACKET_V3 ring a block at
+// a time, and the frames of the last block, the end of the exchange, were
+// lost when the capture was stopped (a Release and the last record reads of
+// profinet-rs's shutdown were missing from its capture).
 func (e *env) captureOn(container, iface, filter, file string) func() string {
 	e.t.Helper()
 	full := e.network + "-capture-" + strings.TrimSuffix(file, ".pcap")
 	_, err := docker(context.Background(), "run", "-d", "--name", full, "--network", "container:"+container, "--cap-add", "NET_RAW", "--cap-add", "NET_ADMIN",
-		"-v", e.share+":/share", runnerImage, "tcpdump", "-i", iface, "-U", "-s", "0", "-w", "/share/"+file, filter)
+		"-v", e.share+":/share", runnerImage, "tcpdump", "-i", iface, "--immediate-mode", "-U", "-s", "0", "-w", "/share/"+file, filter)
 	if err != nil {
 		e.t.Fatal(err)
 	}

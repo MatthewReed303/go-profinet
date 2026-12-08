@@ -26,6 +26,69 @@ section ending with a `---` line and no `---` line inside a section.
 
 ---
 
+## v0.33.0
+
+**Date:** 2026-12-08
+**Previous release:** v0.32.0
+
+## Summary
+
+The device serves RecordOutputDataObjectElement (index 0x8029): a
+submodule's output data as the device holds it, with the controller's
+IOPS, the device's IOCS, SubstituteActiveFlag and a SubstituteValue
+block. `pnio.RecordOutputData` encodes and decodes the block. profinet-rs,
+which reads 0x8029 before it takes over outputs and to verify its safe
+shutdown, now verifies it against go-profinet's device; p-net's own
+answer decodes with the new decoder. The interop suite gains profinet-rs
+as IO-Controller and DCP tool, and its captures no longer lose their
+last frames.
+
+## Changes
+
+### Added
+
+- **Device: RecordOutputDataObjectElement (0x8029)**. The data and IOPS
+  are the last ones received from the AR that owns the submodule (zero
+  and BAD before its first frame, BAD once it is gone); the IOCS is GOOD
+  while an AR owns the submodule. SubstituteActiveFlag is 1 unless both
+  are GOOD, as TI's PROFINET device API defines it (p-net always reports
+  0). go-profinet applies no substitute value itself, so the
+  SubstituteValue block states mode zero with zero data (LIMITATIONS.md).
+  A read of a submodule without output data is answered with "invalid
+  slot/subslot"; a write, with "invalid index". The layout is p-net's
+  `pf_put_output_data`, which Wireshark decodes field by field.
+- **`pnio.RecordOutputData`, `pnio.SubstituteValue`,
+  `pnio.SubstitutionMode`** (`SubstituteZero`, `SubstituteLastValue`,
+  `SubstituteReplacement`) and `pnio.DecodeRecordOutputData`, with golden
+  vectors (one of them p-net's answer) and the fuzz target
+  `FuzzRecordOutputData`.
+
+### Tests
+
+- **profinet-rs** (profinet-interop v0.18.0): `TestProfinetRsController`,
+  `TestProfinetRsRejectDCPSet` and `TestProfinetRsDCP`. The safe shutdown
+  is checked in order at the device (A5, then the safe image, then the
+  AR's release), verified by profinet-rs through 0x8029 (exit 0) and
+  decoded by tshark. The parameterisation write is checked from the
+  capture (Connect < Write < PrmEnd, same ARUUID). Its DCP Signal
+  (SignalValue 0x001E) is a recorded deviation, likely a profinet-rs
+  encoding defect; go-profinet is not widened for it.
+- **`TestPnetController`** reads 0x8029 from p-net and decodes it.
+- **Captures** run tcpdump with `--immediate-mode`: libpcap read the
+  kernel's TPACKET_V3 ring a block at a time, and the frames of the last
+  block, the end of each exchange, were lost when a capture stopped.
+- **`INTEROP_PIN=1`** (CI): `scripts/interop-checkout.sh` checks
+  profinet-interop out at `INTEROP_REF` and verifies HEAD on every
+  attempt, so a directory left by a failed attempt is not built from
+  another commit; the Kernel MRP workflow uses it too.
+
+### Breaking
+
+None. The API gains types; a read of 0x8029 that was refused with
+"invalid index" is answered.
+
+---
+
 ## v0.32.0
 
 **Date:** 2026-12-08
