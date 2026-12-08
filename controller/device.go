@@ -299,6 +299,11 @@ type arState struct {
 	failed    chan error
 	failOnce  sync.Once
 	failErr   error // set once by fail, before the send on failed
+	// outputsFrom holds the output frames back (hook.
+	// ControllerFirstOutputDelay): with a delay, none is sent until this
+	// time in Unix nanoseconds, 0 until the ApplicationReady sets it.
+	outputsFrom atomic.Int64
+	holdOutputs bool
 }
 
 func (a *arState) fail(err error) {
@@ -880,7 +885,11 @@ func (d *Device) session() (ran bool, err error) {
 	// consumer does not check the data hold time before its first frame
 	// (p-net's CPM, state FRUN: src/common/pf_cpm_driver_sw.c); a device
 	// may start its inputs after the ApplicationReady.
-	a.consumer.WaitFirstFrame(time.Now())
+	now := time.Now()
+	a.consumer.WaitFirstFrame(now)
+	if a.holdOutputs {
+		a.outputsFrom.Store(now.Add(time.Duration(d.c.firstOutputDelay.Load())).UnixNano())
+	}
 	d.c.log.Infof("controller: %s: AR %s running", d.cfg.StationName, a.uuid)
 	select {
 	case err := <-a.failed:
@@ -1266,6 +1275,12 @@ func (d *Device) takeReleased(a *arState, n pnio.AlarmNotification) {
 	}
 }
 
+func init() {
+	hook.ControllerFirstOutputDelay = func(controller any, delay time.Duration) {
+		controller.(*Controller).firstOutputDelay.Store(int64(max(delay, 0)))
+	}
+}
+
 func (d *Device) startCyclic(a *arState, mac ethernet.MAC) {
 	cfg := &d.cfg
 	cycle := time.Duration(rt.CycleNanos(cfg.SendClockFactor, cfg.ReductionRatio))
@@ -1290,7 +1305,15 @@ func (d *Device) startCyclic(a *arState, mac ethernet.MAC) {
 	hook.RTInline(a.consumer, func(c []byte, s rt.DataStatus) { d.storeInputs(a, c, s) })
 	d.c.disp.Add(a.consumer)
 	ctx := d.c.ctx
-	a.provTask = d.c.sched.Add(cycle, func(time.Time) { a.provider.Tick(ctx) })
+	a.holdOutputs = d.c.firstOutputDelay.Load() > 0
+	a.provTask = d.c.sched.Add(cycle, func(now time.Time) {
+		if a.holdOutputs {
+			if from := a.outputsFrom.Load(); from == 0 || now.UnixNano() < from {
+				return
+			}
+		}
+		a.provider.Tick(ctx)
+	})
 	a.wdTask = d.c.sched.Add(cycle, func(now time.Time) {
 		if a.consumer.Check(now) {
 			if a.consumer.Stats().Received == 0 {

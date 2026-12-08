@@ -81,6 +81,23 @@ last frames.
   profinet-interop out at `INTEROP_REF` and verifies HEAD on every
   attempt, so a directory left by a failed attempt is not built from
   another commit; the Kernel MRP workflow uses it too.
+- **First-output campaign** (issue #148 follow-up,
+  docs/research/FIRST-OUTPUT-DELAY.md). `TestFirstOutputPnet` and
+  `TestFirstOutputPnioRs` hold the controller's output frames back 1 s,
+  3 s (with record reads meanwhile) and 12 s after the ApplicationReady.
+  The data hold time is 256 ms and the CM activity timeout 10 s. p-net
+  and pnio-rs keep the AR up to 3 s. At 12 s, p-net aborts at the
+  activity timeout (ERR-RTA "AR cmi timeout", 10.0 s), as go-profinet's
+  device does; pnio-rs keeps the AR. Only otfnode can delay the outputs,
+  through the internal hook `hook.ControllerFirstOutputDelay`; the API is
+  unchanged.
+- **profinet-interop v0.20.0** (`INTEROP_REF`): the images build pnio-rs
+  v0.2.0. `TestPnioRsDCP` checks its DCP Get, Set NameOfStation and back,
+  Signal and ResetToFactory (v0.1.0 answered Identify only);
+  `TestPnioRsLLDP` finds it as an LLDP neighbour by its MAC with the PNIO
+  PortStatus and ChassisMAC TLVs; `TestPnioRsController` reads and decodes
+  its PDPortDataReal (0x802A) and PDRealData (0xF841). All pass in Interop
+  run 48153619985, as do the first-output checks against v0.2.0.
 
 ### Breaking
 

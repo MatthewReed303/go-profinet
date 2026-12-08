@@ -130,10 +130,17 @@ either cannot decode, or that tshark warns about, fails the test unless it
 is an attributed deviation of the peer.
 
 The Interop workflow builds the images of the profinet-interop release
-`INTEROP_REF` names (v0.18.0). The counts below are the matrix published in
+`INTEROP_REF` names (v0.20.0). The counts below are the matrix published in
 profinet-interop v0.18.0: 45 test runs of go-profinet ed3a01b (v0.32.0 and
 the profinet-rs tests) against profinet-interop e0a8cc8, generated
-2026-12-08.
+2026-12-08, with pnio-rs v0.1.0. Since profinet-interop v0.19.0 the
+images build pnio-rs v0.2.0, which also answers DCP Get, Set
+NameOfStation, Signal and ResetToFactory (`TestPnioRsDCP`), sends LLDP with
+the PNIO PortStatus and ChassisMAC TLVs (`TestPnioRsLLDP`) and serves
+PDPortDataReal (0x802A) and PDRealData (0xF841) (`TestPnioRsController`).
+These checks pass in go-profinet's Interop run 48153619985 (with Kernel MRP
+run 48153625503) against the profinet-interop v0.20.0 sources; they join
+the counts when the matrix is regenerated.
 
 | Peer | Version | go-profinet as | pass | fail | n/a | peer deviation |
 |------|---------|----------------|-----:|-----:|----:|---------------:|

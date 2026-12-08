@@ -359,6 +359,12 @@ again, so the compressed octets may differ.
 
   This was tested against hand-made late peers on the in-memory network and
   the interop matrix, not against CODESYS (the peer of issue #148). The
+  first-output campaign (docs/research/FIRST-OUTPUT-DELAY.md) delays
+  go-profinet's controller outputs against p-net and pnio-rs. Within the
+  CM activity timeout both keep the AR. Beyond it, p-net aborts as
+  go-profinet's device does, and pnio-rs keeps the AR. No independent
+  controller in the matrix can start its outputs late, so go-profinet's
+  device is checked against a late controller only in memory. The
   system-redundancy backup rules beyond the frame guard are the EXPERIMENT
   described under System redundancy.
 

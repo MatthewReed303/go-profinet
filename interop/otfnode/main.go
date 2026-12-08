@@ -39,6 +39,7 @@ import (
 	"github.com/otfabric/go-profinet/device"
 	"github.com/otfabric/go-profinet/ethernet"
 	"github.com/otfabric/go-profinet/gsdml"
+	"github.com/otfabric/go-profinet/internal/hook"
 	"github.com/otfabric/go-profinet/l2"
 	"github.com/otfabric/go-profinet/l2/osport"
 	"github.com/otfabric/go-profinet/lldp"
@@ -270,6 +271,7 @@ func runController(args []string) error {
 	alarms := fs.Int("wait-alarms", 0, "wait for this many alarms")
 	pcapFile := fs.String("pcap", "", "write the frames to this pcap file")
 	assignIP := fs.String("assign-ip", "", "assign this IP/prefix with DCP before connecting")
+	firstOutput := fs.Duration("first-output-delay", 0, "send no output frame until this long after the ApplicationReady (the first-output campaign; 0: from the Connect)")
 	var outputs, reads, writes, params, implicit, wm, reparam multi
 	fs.Var(&outputs, "output", "slot:subslot:0:hex output data (repeatable)")
 	fs.Var(&reads, "read", "[API@]slot:subslot:index record to read while running (repeatable)")
@@ -344,6 +346,9 @@ func runController(args []string) error {
 			return err
 		}
 		cfg.Parameters = append(cfg.Parameters, controller.Parameter{Slot: slot, Subslot: sub, Index: idx, Data: data})
+	}
+	if *firstOutput > 0 {
+		hook.ControllerFirstOutputDelay(ctrl, *firstOutput)
 	}
 	d, err := ctrl.AddDevice(cfg)
 	if err != nil {

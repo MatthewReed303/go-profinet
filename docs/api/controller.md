@@ -181,6 +181,9 @@ Config configures a [Controller](#type-controller).
 ```go
 type Controller struct {
 
+	// firstOutputDelay is hook.ControllerFirstOutputDelay's delay (a
+	// time.Duration): 0, outputs start with the AR.
+
 	// lane delivers the log entries to Config.Logger; nil without one.
 
 	// obs delivers Metrics and Allowed.Refused on a goroutine of its own;

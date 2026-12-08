@@ -157,7 +157,7 @@ l2-test: ## Run the real Layer 2 tests on a veth pair in a privileged container 
 # unless INTEROP_PIN=1 (CI): then it is checked out at INTEROP_REF and
 # verified on every attempt (scripts/interop-checkout.sh).
 INTEROP_REPO          ?= https://github.com/otfabric/profinet-interop.git
-INTEROP_REF           ?= v0.18.0
+INTEROP_REF           ?= v0.20.0
 INTEROP_PIN           ?= 0
 PROFINET_INTEROP_DIR  ?= ../profinet-interop
 PROFINET_INTEROP_RESULTS ?= interop-results

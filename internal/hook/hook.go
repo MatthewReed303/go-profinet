@@ -4,6 +4,8 @@
 // mechanisms of other packages without exporting them to applications.
 package hook
 
+import "time"
+
 // RTInline, set by package rt, registers fn (a func([]byte,
 // rt.DataStatus)) as the library's own update function of consumer (an
 // *rt.Consumer): it runs on the receiving goroutine, which an
@@ -23,3 +25,11 @@ var RTProviderInline func(provider any)
 // from the snapshot. Only the device uses it, with a function of its own
 // that does not block.
 var DCPLiveIdentity func(responder, identity any)
+
+// ControllerFirstOutputDelay, set by package controller, makes the devices
+// of controller (a *controller.Controller) send no output frame from the
+// Connect until delay after the device's ApplicationReady, for every AR
+// that starts from then on; 0 turns it off. It exists for the interop campaign on the first output's timing
+// (docs/research/FIRST-OUTPUT-DELAY.md): a controller that starts its
+// outputs late, as CODESYS did in issue #148. Only otfnode uses it.
+var ControllerFirstOutputDelay func(controller any, delay time.Duration)

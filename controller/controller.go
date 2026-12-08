@@ -20,6 +20,7 @@ import (
 	"net"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/otfabric/go-profinet"
@@ -86,7 +87,10 @@ type Config struct {
 // Controller is a PROFINET IO-Controller. It is safe for concurrent use.
 type Controller struct {
 	cfg Config
-	log profinet.Logger
+	// firstOutputDelay is hook.ControllerFirstOutputDelay's delay (a
+	// time.Duration): 0, outputs start with the AR.
+	firstOutputDelay atomic.Int64
+	log              profinet.Logger
 	// lane delivers the log entries to Config.Logger; nil without one.
 	lane *logx.Lane
 	met  profinet.Metrics

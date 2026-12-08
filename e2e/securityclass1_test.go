@@ -55,7 +55,11 @@ func TestSecurityClass1Parts(t *testing.T) {
 		c.DCPPolicy = dcp.Policy{Audit: audit.add}
 	})
 	ctrl, _ := e.controller("192.168.0.1")
-	cd, err := ctrl.AddDevice(controller.DeviceConfig{StationName: "dut", Model: testModel(), RejectDCPSet: true})
+	// stallHold: the test is about DCP and SNMP, not cyclic timing; a
+	// runner stall beyond the default hold time aborted the AR (macOS CI,
+	// and 4 of 300 runs with GOMAXPROCS=1 under -race, on main as well).
+	cd, err := ctrl.AddDevice(controller.DeviceConfig{StationName: "dut", Model: testModel(), RejectDCPSet: true,
+		DataHoldFactor: stallHold, WatchdogFactor: stallHold})
 	if err != nil {
 		t.Fatal(err)
 	}

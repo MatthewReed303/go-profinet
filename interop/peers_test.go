@@ -29,6 +29,7 @@ func TestPnioRsController(t *testing.T) {
 	im1 := "002100380100" + strings.Repeat("61", 32) + strings.Repeat("62", 22)
 	out := e.otf("ctrl", 2, 90*time.Second, "controller", "-station", "pnio-dut", "-model", "/gsdml-testdata/pnio-rs_sample-16real-32bool.xml",
 		"-advanced", "-im0", "-write", "0:1:0xAFF1:"+im1, "-read", "0:1:0xAFF1", "-read", "1:1:0x800C", "-read", "0:1:0xAFF4",
+		"-read", "0:0x8001:0x802A", "-read", "0:1:0xF841",
 		"-output", "3:1:0:"+strings.Repeat(one, 16), "-output", "4:1:0:a5a5a5a5", "-duration", "4s")
 	r := report(t, out)
 	e.expect("GSDML-derived expected configuration; Connect, PrmEnd, ApplicationReady (advanced, RTClass 2)", r["running"] == true, "%v", r["error"])
@@ -54,6 +55,25 @@ func TestPnioRsController(t *testing.T) {
 	e.result.na("Diagnosis records (0x800C)", "pnio-rs answers every diagnosis index with invalid index (documented limitation)")
 	e.expect("Diagnosis record answers invalid index as pnio-rs documents", diag != nil && strings.HasPrefix(str(diag["status"]), "DE 80 B0"), "%v", diag)
 	e.expect("I&M4 answers invalid index as pnio-rs documents", im4 != nil && strings.HasPrefix(str(im4["status"]), "DE 80 B0"), "%v", im4)
+	// PDEV records: pnio-rs v0.2.0 serves them (its release notes; v0.1.0
+	// did not). The same decoders and checks as for p-net.
+	var pdPort, pdReal map[string]any
+	for _, x := range recs {
+		m := x.(map[string]any)
+		switch fmt.Sprintf("%v %v/%v/%v", m["op"], m["slot"], m["subslot"], m["index"]) {
+		case "read 0/32769/32810":
+			pdPort = m
+		case "read 0/1/63553":
+			pdReal = m
+		}
+	}
+	pd, _ := hex.DecodeString(str(pdPort["data"]))
+	blk, _, err := pnio.ReadBlock(pd)
+	port, perr := pnio.DecodePDPortDataReal(blk)
+	e.expect("PDPortDataReal (0x802A) decoded", err == nil && perr == nil && port.Subslot == 0x8001 && port.OwnPortID != "", "%+v %v %v %v", port, err, perr, pdPort)
+	rd, _ := hex.DecodeString(str(pdReal["data"]))
+	ports, err := pnio.DecodePDRealData(rd)
+	e.expect("PDRealData (0xF841) decoded", err == nil && len(ports) >= 1 && ports[0].Subslot == 0x8001, "%+v %v %v", ports, err, pdReal)
 	in, _ := r["inputs"].(map[string]any)
 	reals, _ := in["1:1"].(map[string]any)
 	bools, _ := in["2:1"].(map[string]any)
@@ -90,7 +110,63 @@ func TestPnioRsDCP(t *testing.T) {
 	all := last(jsonLines(e.otf("identall", 3, time.Minute, "dcp", "identify")), "dcp")
 	devs, _ = all["devices"].([]any)
 	e.expect("DCP Identify all", len(devs) >= 1, "%v", devs)
-	e.result.na("DCP Get/Set NameOfStation/Signal/Reset (pnio-rs)", "pnio-rs v0.1.0 does not implement them")
+	// pnio-rs v0.2.0 answers DCP Get, Set NameOfStation, Signal and
+	// ResetToFactory (its release notes; v0.1.0 answered Identify only).
+	get := last(jsonLines(e.otf("get", 3, time.Minute, "dcp", "-station", "pnio-dut", "get")), "dcp")
+	id, _ := get["identity"].(map[string]any)
+	e.expect("DCP Get (all blocks)", get["error"] == nil && id["nameOfStation"] == "pnio-dut", "%v", get)
+	set := last(jsonLines(e.otf("setname", 3, time.Minute, "dcp", "-station", "pnio-dut", "set-name", "pnio-renamed")), "dcp")
+	e.expect("DCP Set NameOfStation (temporary)", set["error"] == nil, "%v", set)
+	ids = last(jsonLines(e.otf("ident2", 3, time.Minute, "dcp", "-station", "pnio-renamed", "identify")), "dcp")
+	devs, _ = ids["devices"].([]any)
+	e.expect("DCP Identify by the new name", len(devs) == 1, "%v", devs)
+	back := last(jsonLines(e.otf("setname2", 3, time.Minute, "dcp", "-station", "pnio-renamed", "set-name", "pnio-dut")), "dcp")
+	e.expect("DCP Set NameOfStation back", back["error"] == nil, "%v", back)
+	sig := last(jsonLines(e.otf("signal", 3, time.Minute, "dcp", "-station", "pnio-dut", "signal")), "dcp")
+	e.expect("DCP Signal", sig["error"] == nil, "%v", sig)
+	rst := last(jsonLines(e.otf("reset", 3, time.Minute, "dcp", "-station", "pnio-dut", "reset")), "dcp")
+	e.expect("DCP ResetToFactory (communication)", rst["error"] == nil, "%v", rst)
+	time.Sleep(time.Second)
+	ids = last(jsonLines(e.otf("ident3", 3, time.Minute, "dcp", "identify")), "dcp")
+	devs, _ = ids["devices"].([]any)
+	nameless := false
+	for _, d := range devs {
+		if m := d.(map[string]any); m["nameOfStation"] == "" && m["vendorId"] == 65535.0 {
+			nameless = true
+		}
+	}
+	e.expect("Reset clears the station name", nameless, "%v", devs)
+}
+
+// TestPnioRsLLDP: go-profinet's LLDP agent receives pnio-rs's
+// announcements (pnio-rs v0.2.0 sends LLDP; v0.1.0 did not).
+func TestPnioRsLLDP(t *testing.T) {
+	e := newEnv(t)
+	img := image("pnio-rs")
+	e.result.peer("pnio-rs", img, "device")
+	dev := e.start("pniors", img, 30, "device", "--station", "pnio-dut")
+	e.waitEvent(dev, 30*time.Second, "Idle", func(m map[string]any) bool { return m["event"] == "ar-state" })
+	if !e.forwardLLDP() {
+		e.result.na("LLDP neighbor (pnio-rs)", "the Docker bridge does not forward 01:80:C2:00:00:0E and its group_fwd_mask cannot be set here")
+		t.Skip("bridge does not forward LLDP")
+	}
+	l := last(jsonLines(e.otf("lldp", 3, time.Minute, "lldp", "-wait", "12s")), "lldp")
+	ns, _ := l["neighbors"].([]any)
+	mac := ""
+	for _, ev := range e.events(dev) {
+		if ev["event"] == "start" {
+			mac = str(ev["mac"])
+		}
+	}
+	var nb map[string]any
+	for _, n := range ns {
+		if m := n.(map[string]any); mac != "" && strings.EqualFold(str(m["chassisMac"]), mac) {
+			nb = m
+		}
+	}
+	e.expect("LLDP neighbor (pnio-rs)", nb != nil, "%v", ns)
+	e.expect("LLDP PNIO PortStatus TLV", nb != nil && nb["portStatus"] != nil, "%v", nb)
+	e.expect("LLDP PNIO ChassisMAC TLV", nb != nil && nb["chassisMac"] != nil, "%v", nb)
 }
 
 // TestProfinetPyController: profinet-py, an independent IO-Controller,
