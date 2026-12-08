@@ -174,7 +174,7 @@ libraries (go-modbus, go-ethernetip, go-canbus, …):
 
 Each peer runs in a container of
 [profinet-interop](https://github.com/otfabric/profinet-interop) against
-go-profinet (the Interop workflow builds v0.16.1; the counts below are the
+go-profinet (the Interop workflow builds v0.17.0; the counts below are the
 matrix of go-profinet main's runs of 2026-12-01 at 580cbf1, published in
 profinet-interop v0.16.2); every exchange is captured and decoded
 by tshark and scapy. Full evidence, check by check:
@@ -217,8 +217,17 @@ lacks a feature the test needs, or deviates in an attributed way:
    0xB000–0xBFFF to the application) and records it as not independent:
    unmodified p-net refuses profile records.
 
+profinet-rs (`c9b6f15`, crate 0.6.0), a Rust port of profinet-py, is an
+IO-Controller and DCP tool in profinet-interop v0.17.0 with three tests
+(`TestProfinetRsController`, `TestProfinetRsRejectDCPSet`,
+`TestProfinetRsDCP`). It is not in the matrix above yet; a local run gave
+33 pass, 1 n/a (go-profinet does not serve 0x8029, LIMITATIONS.md) and 1
+deviation (it sends DCP Signal with SignalValue 0x001E, which go-profinet
+refuses). It shares profinet-py's lineage, so it is no second independent
+controller.
+
 No independent IO-Controller runs in CI for go-profinet's device in
-RT_CLASS_1/2 besides profinet-py; CODESYS Control for Linux SL is a manual
+RT_CLASS_1/2 besides profinet-py (profinet-rs derives from it); CODESYS Control for Linux SL is a manual
 recipe ([INDEPENDENT-CONTROLLER.md](research/INDEPENDENT-CONTROLLER.md)).
 No engineering tool has imported the GSDML fixtures yet
 ([GSDML-TOOLS.md](research/GSDML-TOOLS.md)).

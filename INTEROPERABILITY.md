@@ -129,7 +129,7 @@ either cannot decode, or that tshark warns about, fails the test unless it
 is an attributed deviation of the peer.
 
 The Interop workflow builds the images of the profinet-interop release
-`INTEROP_REF` names (v0.16.1). The counts below are the matrix published in
+`INTEROP_REF` names (v0.17.0). The counts below are the matrix published in
 profinet-interop v0.16.2: go-profinet `main` at 580cbf1 (v0.28.1), its
 Interop workflow (run 46638584797) and Kernel MRP workflow (run
 46638590161) of 2026-12-01, dispatched with the images of profinet-interop
@@ -263,13 +263,15 @@ Recorded, not worked around in go-profinet:
 |------|-------------|
 | p-net | plugs any module the controller expects (logged as "unknown") instead of reporting it in a ModuleDiffBlock, so a wrong module cannot be detected against p-net; answers an unknown record index with `DE 80 A0 00` (application read error) rather than invalid index; the veth speed check has to be patched out of its Connect; the tested tree predates its v1.0.2 security fixes |
 | profinet-py | writes I&M1 with BlockLength 58 and two padding octets (the block is 56); `read_all_diagnosis` reads 0xF000 and decodes it as diagnosis |
+| profinet-rs | sends DCP Signal with BlockQualifier 0x0001 and SignalValue 0x001E, where profinet-py and go-profinet use 0x0100; go-profinet refuses it with DCP error 5. It reads 0x8029, which go-profinet does not serve (LIMITATIONS.md) |
 | pnio-rs | answers diagnosis indices and I&M4 with invalid index; rejects a Connect without exact ModuleDiff agreement |
 
 ## Not covered
 
 There is no second independent IO-Controller with an open licence:
-go-profinet's IO-Device is tested by profinet-py (and by go-profinet's own
-controller). CODESYS Control for Linux SL in its demo mode is the one
+go-profinet's IO-Device is tested by profinet-py, by profinet-rs (a Rust
+port of profinet-py, so not independent of it; since profinet-interop
+v0.17.0, not in the matrix yet) and by go-profinet's own controller. CODESYS Control for Linux SL in its demo mode is the one
 candidate an engineer can run by hand; the recipe, with what its licence
 allows, is [docs/research/INDEPENDENT-CONTROLLER.md](docs/research/INDEPENDENT-CONTROLLER.md)
 (not run yet). No commercial PLC or device and no engineering tool has

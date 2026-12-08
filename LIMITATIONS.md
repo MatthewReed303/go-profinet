@@ -435,6 +435,13 @@ data (PACKET_AUXDATA).
   again, as p-net does not resend a refused alarm; the diagnosis records
   stay authoritative. A refusal the caller still waits for is owed and
   retried (go-profinet's rule since v0.25.0, kept).
+- The output image record RecordOutputDataObjectElement (0x8029) is not
+  served: a read is refused with invalid index (PNIO status DE 80 B0 00).
+  RecordInputDataObjectElement (0x8028) is served. profinet-rs reads both
+  before it takes over a submodule and again for its safe shutdown; against
+  go-profinet it runs with `--tolerate-missing-io-records` and reports the
+  shutdown as unverified (`TestProfinetRsController`). Serving 0x8029 would
+  lift it.
 - The LLDP TTL of 21 s is p-net v2.0.0's (its release notes cite the
   PROFINET test specification, which go-profinet has not read).
 
@@ -486,7 +493,8 @@ its worker until it returns.
 ## Verification
 
 - Interoperability is verified against four open PROFINET implementations
-  (p-net, pnio-rs, profinet-py, pnio-dcp), two MRP implementations (umrp;
+  (p-net, pnio-rs, profinet-py, pnio-dcp), and locally against profinet-rs,
+  a Rust port of profinet-py (not independent of it), two MRP implementations (umrp;
   microchip-ung/mrp on the Linux kernel's bridge MRP, in micro-VMs), an
   SNMP manager (Net-SNMP) and two decoders (scapy, Wireshark). There is no
   second open IO-Controller (CODESYS by hand: not run); no commercial PLC,
