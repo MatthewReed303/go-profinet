@@ -331,6 +331,11 @@ type Device struct {
 	mrpWG sync.WaitGroup
 	// mrpNew, when set (tests), starts the MRP entity in place of mrp.New.
 	mrpNew func(mrp.Config) (*mrp.Entity, error)
+	// allocAlarmRef, when a test set it (under mu), gives the AR's alarm
+	// reference in place of the alarm manager's AllocRef:
+	// 0 stands for every reference in use without opening 65534
+	// endpoints (a goroutine each).
+	allocAlarmRef func() uint16
 
 	// dhcp are the DHCP options DCP reports; ipDHCP marks ip as set by
 	// DHCP. Both under mu.

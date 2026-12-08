@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/otfabric/go-profinet"
-	"github.com/otfabric/go-profinet/alarm"
 	"github.com/otfabric/go-profinet/controller"
 	"github.com/otfabric/go-profinet/ethernet"
 	"github.com/otfabric/go-profinet/pnio"
@@ -323,8 +322,8 @@ func TestConnectARLimits(t *testing.T) {
 	if _, err := p.connect(c1); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, 5*time.Second, "rerun states", func() bool { return len(h.states(c1.AR.ARUUID)) >= 6 })
-	if got := h.states(c1.AR.ARUUID); got[4] != ARStateClosed || got[5] != ARStateParameterizing {
+	eventually(t, 5*time.Second, "rerun states", func() bool { return len(noWaitData(h.states(c1.AR.ARUUID))) >= 6 })
+	if got := noWaitData(h.states(c1.AR.ARUUID)); got[4] != ARStateClosed || got[5] != ARStateParameterizing {
 		t.Fatalf("states %v", got)
 	}
 	if r, _ := h.reason(c1.AR.ARUUID); r != pnio.AbortRerun {
@@ -359,6 +358,13 @@ func (h *slowDataHandler) StateChanged(ar ARInfo, from, to ARState) {
 	h.recHandler.StateChanged(ar, from, to)
 }
 
+// noWaitData drops WaitData from a sequence of states: whether the AR
+// passes it depends on whether the peer's first output frame arrives
+// before or after its ApplicationReady answer (waitdata_test.go tests it).
+func noWaitData(states []ARState) []ARState {
+	return slices.DeleteFunc(slices.Clone(states), func(s ARState) bool { return s == ARStateWaitData })
+}
+
 // TestStateChangedInOrder: a transition caused while the handler is still
 // busy with the previous one is reported after it. Here PrmBegin arrives
 // while the handler is reporting Data; the handler must see Data before
@@ -381,8 +387,8 @@ func TestStateChangedInOrder(t *testing.T) {
 	}
 	close(h.release)
 	want := []ARState{ARStateNone, ARStateParameterizing, ARStateAppReadyPending, ARStateData, ARStateParameterizing}
-	eventually(t, 2*time.Second, "state sequence", func() bool { return len(h.states(req.AR.ARUUID)) == len(want) })
-	if got := h.states(req.AR.ARUUID); !slices.Equal(got, want) {
+	eventually(t, 2*time.Second, "state sequence", func() bool { return len(noWaitData(h.states(req.AR.ARUUID))) == len(want) })
+	if got := noWaitData(h.states(req.AR.ARUUID)); !slices.Equal(got, want) {
 		t.Fatalf("states %v, want %v", got, want)
 	}
 }
@@ -433,8 +439,8 @@ func TestConnectStateSequence(t *testing.T) {
 	waitAR(t, d, req.AR.ARUUID, ARStateClosed)
 	want := []ARState{ARStateNone, ARStateParameterizing, ARStateAppReadyPending, ARStateData,
 		ARStateParameterizing, ARStateAppReadyPending, ARStateData, ARStateClosed}
-	eventually(t, 2*time.Second, "state sequence", func() bool { return len(h.states(req.AR.ARUUID)) == len(want) })
-	got := h.states(req.AR.ARUUID)
+	eventually(t, 2*time.Second, "state sequence", func() bool { return len(noWaitData(h.states(req.AR.ARUUID))) == len(want) })
+	got := noWaitData(h.states(req.AR.ARUUID))
 	for i := range want {
 		if got[i] != want[i] {
 			t.Fatalf("states %v, want %v", got, want)
@@ -595,15 +601,12 @@ func TestConnectResources(t *testing.T) {
 	if resp.IOCRs[1].FrameID != 0xC000 {
 		t.Fatalf("output FrameID 0x%04X", resp.IOCRs[1].FrameID)
 	}
-	// Every alarm reference in use: the Connect is refused and gives back
-	// the FrameID it took.
-	var eps []*alarm.Endpoint
-	for r := uint16(1); r < 0xFFFF; r++ {
-		if ep, err := d.alarms.Open(alarm.EndpointConfig{LocalRef: r, High: true}); err == nil {
-			eps = append(eps, ep)
-		}
-	}
+	// Every alarm reference in use (AllocRef gives 0, as
+	// TestAllocRefExhausted shows; opening all 65534 endpoints here costs
+	// gigabytes under -race): the Connect is refused and gives back the
+	// FrameID it took.
 	d.mu.Lock()
+	d.allocAlarmRef = func() uint16 { return 0 }
 	before := len(d.frameIDs)
 	d.mu.Unlock()
 	req = p.ioCAR()
@@ -616,9 +619,9 @@ func TestConnectResources(t *testing.T) {
 	if after != before {
 		t.Fatalf("%d FrameIDs in use after the refusal, %d before", after, before)
 	}
-	for _, ep := range eps {
-		ep.Close()
-	}
+	d.mu.Lock()
+	d.allocAlarmRef = nil
+	d.mu.Unlock()
 	// A closed device refuses connections.
 	_ = d.Close()
 	_, err = d.connect(context.Background(), &net.UDPAddr{}, p.ioCAR())
@@ -842,8 +845,8 @@ func TestTimeouts(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.waitReason(t, req.AR.ARUUID, pnio.AbortCMITimeout)
-	// No output frames within the data hold time once the AR is
-	// established (before that the startup grace applies). 10 cycles of
+	// No output frames within the data hold time after the first one
+	// (the peer sends one with its ApplicationReady answer). 10 cycles of
 	// 32 ms: long enough for the AR to reach Data on a stalled runner.
 	req = p.ioCAR()
 	for i := range req.IOCRs {

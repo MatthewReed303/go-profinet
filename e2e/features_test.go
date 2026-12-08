@@ -384,6 +384,12 @@ func TestRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitState(t, cd, controller.StateRunning, 10*time.Second)
+	// Cyclic data flows both ways: each side's data hold time runs from
+	// its first frame on (before it, the activity timeouts bound the AR).
+	eventually(t, 5*time.Second, "cyclic data both ways", func() bool {
+		ars := dev.ARs()
+		return len(ars) == 1 && ars[0].State == device.ARStateData && cd.Stats().Consumer.Received > 0
+	})
 	// Link down: both watchdogs expire.
 	dn.ep.SetLinkUp(false)
 	waitState(t, cd, controller.StateOffline, 5*time.Second)

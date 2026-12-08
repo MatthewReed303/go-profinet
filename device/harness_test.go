@@ -16,6 +16,7 @@ import (
 	"github.com/otfabric/go-profinet/controller"
 	"github.com/otfabric/go-profinet/dcp"
 	"github.com/otfabric/go-profinet/ethernet"
+	"github.com/otfabric/go-profinet/internal/hook"
 	"github.com/otfabric/go-profinet/l2"
 	"github.com/otfabric/go-profinet/model"
 	"github.com/otfabric/go-profinet/netstack"
@@ -47,6 +48,9 @@ func testModel() *model.Device {
 				Records: []model.Record{
 					{Index: 0x0010, Name: "Mode", Length: 2, Default: []byte{0, 1}},
 					{Index: 0x0011, Name: "Fixed", Length: 1, ReadOnly: true},
+					// a profile's record: IO-Link masters declare their
+					// port parameters at 0xB100 (issue #148)
+					{Index: 0xB100, Name: "Profile", Length: 2, Default: []byte{0xB1, 0}},
 				}}}}},
 			{Number: 3, Module: model.Module{Name: "IO2", IdentNumber: 0x30, Submodules: []model.Submodule{{Name: "IO2", IdentNumber: 0x31, Subslot: 1, InputLen: 2, OutputLen: 2}}}},
 			{Number: 4, Module: model.Module{Name: "NOIO", IdentNumber: 0x40, Submodules: []model.Submodule{{Name: "NOIO", IdentNumber: 0x41, Subslot: 1}}}},
@@ -140,6 +144,43 @@ type peer struct {
 	mu       sync.Mutex
 	onReady  func(cb pnio.ControlBlock) []byte // returns the whole NDR response body; nil answers OK
 	readyCnt atomic.Int32
+	// provs are the providers of the ARs' output frames (outputs). With
+	// noOutputs unset the peer sends one output frame when it answers an
+	// ApplicationReady, as a controller starts its outputs: the AR goes
+	// from WaitData to Data.
+	provs     map[rpc.UUID]*rt.Provider
+	noOutputs atomic.Bool
+}
+
+// output returns the provider of the AR's output frames, nil before the
+// AR exists.
+func (p *peer) output(u rpc.UUID) *rt.Provider {
+	p.d.mu.Lock()
+	a := p.d.ars[u]
+	p.d.mu.Unlock()
+	if a == nil || a.consumer == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if prov := p.provs[u]; prov != nil {
+		return prov
+	}
+	prov := rt.NewProvider(rt.ProviderConfig{
+		FrameID: a.consumer.FrameID(), DataLength: a.outLayout.DataLength, CounterStep: 1,
+		Dst: p.d.mux.HardwareAddr(), Src: p.mux.HardwareAddr(), Send: p.mux.Send,
+	})
+	// The peer's Send is the library's: Tick calls it, as a controller's.
+	hook.RTProviderInline(prov)
+	if a.sr != nil {
+		// An AR of a set starts as backup; a test requests primary.
+		prov.SetDataStatus(rt.DefaultDataStatus &^ rt.StatePrimary)
+	}
+	if p.provs == nil {
+		p.provs = map[rpc.UUID]*rt.Provider{}
+	}
+	p.provs[u] = prov
+	return prov
 }
 
 func (n *tnet) peer(d *Device, ip string, server bool) *peer {
@@ -196,6 +237,11 @@ func (p *peer) serve(_ context.Context, req *rpc.Request) ([]byte, error) {
 	if f != nil {
 		if b := f(cb); b != nil {
 			return b, nil
+		}
+	}
+	if cb.Type == pnio.BlockAppReadyReq && !p.noOutputs.Load() {
+		if prov := p.output(cb.ARUUID); prov != nil {
+			prov.Tick(context.Background())
 		}
 	}
 	res := cb.Response()

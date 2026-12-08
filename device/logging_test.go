@@ -14,7 +14,6 @@ import (
 	"github.com/otfabric/go-profinet/controller"
 	"github.com/otfabric/go-profinet/dcp"
 	"github.com/otfabric/go-profinet/ethernet"
-	"github.com/otfabric/go-profinet/internal/hook"
 	"github.com/otfabric/go-profinet/pnio"
 	"github.com/otfabric/go-profinet/rpc"
 	"github.com/otfabric/go-profinet/rt"
@@ -53,13 +52,7 @@ func outputs(d *Device, p *peer, u rpc.UUID) (*rt.Provider, *ar) {
 	d.mu.Lock()
 	a := d.ars[u]
 	d.mu.Unlock()
-	prov := rt.NewProvider(rt.ProviderConfig{
-		FrameID: a.consumer.FrameID(), DataLength: a.outLayout.DataLength, CounterStep: 1,
-		Dst: d.mux.HardwareAddr(), Src: p.mux.HardwareAddr(), Send: p.mux.Send,
-	})
-	// The peer's Send is the library's: Tick calls it, as a controller's.
-	hook.RTProviderInline(prov)
-	return prov, a
+	return p.output(u), a
 }
 
 // TestLoggingLane (C1, C8): the device's goroutines never wait for its

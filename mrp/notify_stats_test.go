@@ -69,5 +69,10 @@ func TestNotificationFailuresCounted(t *testing.T) {
 	fail := func() { panic("application") }
 	r.onChange.Store(&fail)
 	r.wait("the first port", func(s Status) bool { return s.State == StateDEIdle })
+	// The change to DE_IDLE may have been reported before fail was set
+	// (newRig starts the entity): the second port's link-up is a change
+	// that is reported after it.
+	r.ports[1].SetLinkUp(true)
+	r.wait("the second port", func(s Status) bool { return s.State == StatePT })
 	eventually(t, 10*time.Second, "the failure counted", func() bool { return r.ent.Notifications().Failed >= 1 })
 }

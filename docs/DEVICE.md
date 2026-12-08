@@ -135,6 +135,18 @@ abort (`pnio.AbortConsumerDHT`) they say how long a gap the controller
 asked the device to accept (DataHoldFactor × the output cycle). A watchdog or data hold expiry, a Release, an abort by the
 controller, a CM activity timeout or a DCP reset closes an AR.
 
+An IOCAR goes Parameterizing → ApplicationReadyPending → WaitData → Data.
+After the controller confirms the ApplicationReady, it goes to Data once
+the controller's first output frame has arrived (a frame whose DataStatus
+is valid, or from a backup), and waits in WaitData until then. The output
+data hold time starts with that frame. The CM activity timer runs from the
+Connect until Data, every record read or write restarts it, and its expiry
+ends the AR with `pnio.AbortCMITimeout`, also in WaitData. Alarms may go
+out in WaitData. This follows rt-labs p-net (src/device/pf_cmdev.c WDATA,
+src/device/pf_cmsm.c, src/common/pf_cpm_driver_sw.c FRUN), not the
+standard's text; before v0.32.0 the device went to Data at the
+ApplicationReady and started the data hold time there (issue #148).
+
 ### Shared device
 
 Each submodule belongs to one IOCAR: the first whose Connect expects it

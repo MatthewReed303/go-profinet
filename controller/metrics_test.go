@@ -105,11 +105,16 @@ func TestMetrics(t *testing.T) {
 		eventually(t, 5*time.Second, "controller "+e, func() bool { return cm.has(e) })
 	}
 	for _, e := range []string{
-		"connect " + ctrl + " true", "state " + ctrl + " ApplicationReadyPending>Data", "record " + ctrl + " write 0x10 true",
+		"connect " + ctrl + " true", "record " + ctrl + " write 0x10 true",
 		"record " + ctrl + " read 0x10 true", "alarm " + ctrl + " Diagnosis false",
 	} {
 		eventually(t, 5*time.Second, "device "+e, func() bool { return dm.has(e) })
 	}
+	// Data straight after the ApplicationReady when the controller's first
+	// output frame came before it, else after WaitData.
+	eventually(t, 5*time.Second, "device state "+ctrl+" ...>Data", func() bool {
+		return dm.has("state "+ctrl+" ApplicationReadyPending>Data") || dm.has("state "+ctrl+" WaitData>Data")
+	})
 	// The device goes away: the controller's watchdog aborts the AR and it
 	// retries.
 	_ = dev.Close()

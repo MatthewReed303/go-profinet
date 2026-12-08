@@ -520,6 +520,43 @@ func TestDispatcherMuxStops(t *testing.T) {
 	_ = n.Close()
 }
 
+func TestConsumerWaitFirstFrame(t *testing.T) {
+	start := time.Now()
+	c := NewConsumer(ConsumerConfig{FrameID: 0xC001, DataLength: 4, Watchdog: 100 * time.Millisecond, StartupGrace: time.Second})
+	// The grace restarts at WaitFirstFrame: 1.5 s after the consumer was
+	// made is within a second of it.
+	c.WaitFirstFrame(start.Add(800 * time.Millisecond))
+	if c.Check(start.Add(1500 * time.Millisecond)) {
+		t.Fatal("expired within the restarted grace")
+	}
+	if !c.Check(start.Add(1801 * time.Millisecond)) {
+		t.Fatal("not expired after the restarted grace")
+	}
+	// Once expired, it does not revive the consumer.
+	c.WaitFirstFrame(start.Add(2 * time.Second))
+	if c.Check(start.Add(2100 * time.Millisecond)) {
+		t.Fatal("a second expiry")
+	}
+	// The first frame starts the data hold time.
+	c = NewConsumer(ConsumerConfig{FrameID: 0xC001, DataLength: 4, Watchdog: 100 * time.Millisecond, StartupGrace: time.Second})
+	c.WaitFirstFrame(start)
+	c.Handle(rxFrame(t, macA, 0xC001, hx("00000001"), 1, 0x35), start.Add(500*time.Millisecond))
+	if c.Check(start.Add(550 * time.Millisecond)) {
+		t.Fatal("expired within the data hold time")
+	}
+	if !c.Check(start.Add(601 * time.Millisecond)) {
+		t.Fatal("not expired after the data hold time")
+	}
+	// After a frame, and after Arm, it changes nothing.
+	c.WaitFirstFrame(start.Add(time.Hour))
+	c = NewConsumer(ConsumerConfig{FrameID: 0xC001, DataLength: 4, Watchdog: 100 * time.Millisecond, StartupGrace: time.Second})
+	c.Arm(start)
+	c.WaitFirstFrame(start.Add(time.Hour))
+	if !c.Check(start.Add(101 * time.Millisecond)) {
+		t.Fatal("WaitFirstFrame after Arm moved the watchdog")
+	}
+}
+
 func TestConsumerStartupGraceAndArm(t *testing.T) {
 	start := time.Now()
 	c := NewConsumer(ConsumerConfig{FrameID: 0xC001, DataLength: 4, Watchdog: 100 * time.Millisecond, StartupGrace: time.Second})

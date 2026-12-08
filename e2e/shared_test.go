@@ -217,6 +217,12 @@ func TestSharedOwnershipTimeout(t *testing.T) {
 	c := e.sharedController("192.168.0.3", []uint16{2}, alarmsC)
 	waitState(t, c, controller.StateRunning, 10*time.Second)
 	_ = c.SetOutput(2, 1, []byte{0xC2, 0xC2, 0xC2, 0xC2}, pnio.IOxSGood)
+	// B's outputs flow: its AR's data hold time runs from the first frame
+	// (before it, B's AR waits in WaitData, bounded by its activity timeout).
+	eventually(t, 5*time.Second, "both ARs in Data", func() bool {
+		ars := dev.ARs()
+		return len(ars) == 2 && ars[0].State == device.ARStateData && ars[1].State == device.ARStateData
+	})
 	nb.ep.SetLinkUp(false)
 	waitOutput(t, dev, 2, []byte{0xC2, 0xC2, 0xC2, 0xC2})
 	if l := len(dev.ARs()); l != 1 {

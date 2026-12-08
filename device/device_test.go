@@ -23,7 +23,7 @@ import (
 func TestARStateMachine(t *testing.T) {
 	names := map[ARState]string{
 		ARStateNone: "None", ARStateParameterizing: "Parameterizing", ARStateAppReadyPending: "ApplicationReadyPending",
-		ARStateData: "Data", ARStateClosed: "Closed", ARState(99): "ARState(?)",
+		ARStateData: "Data", ARStateClosed: "Closed", ARStateWaitData: "WaitData", ARState(99): "ARState(?)",
 	}
 	for s, want := range names {
 		if s.String() != want {
@@ -33,11 +33,12 @@ func TestARStateMachine(t *testing.T) {
 	allowed := map[[2]ARState]bool{
 		{ARStateNone, ARStateParameterizing}: true, {ARStateNone, ARStateData}: true, {ARStateNone, ARStateClosed}: true,
 		{ARStateParameterizing, ARStateAppReadyPending}: true, {ARStateParameterizing, ARStateClosed}: true,
-		{ARStateAppReadyPending, ARStateData}: true, {ARStateAppReadyPending, ARStateClosed}: true,
+		{ARStateAppReadyPending, ARStateWaitData}: true, {ARStateAppReadyPending, ARStateData}: true, {ARStateAppReadyPending, ARStateClosed}: true,
+		{ARStateWaitData, ARStateData}: true, {ARStateWaitData, ARStateClosed}: true,
 		{ARStateData, ARStateParameterizing}: true, {ARStateData, ARStateClosed}: true,
 	}
-	for from := ARStateNone; from <= ARStateClosed+1; from++ {
-		for to := ARStateNone; to <= ARStateClosed+1; to++ {
+	for from := ARStateNone; from <= ARStateWaitData+1; from++ {
+		for to := ARStateNone; to <= ARStateWaitData+1; to++ {
 			if got := CanTransition(from, to); got != allowed[[2]ARState{from, to}] {
 				t.Errorf("%s → %s: %v", from, to, got)
 			}

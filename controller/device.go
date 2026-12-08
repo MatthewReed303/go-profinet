@@ -85,7 +85,9 @@ type DeviceConfig struct {
 	// not for RT_CLASS_UDP, RT_CLASS_3 or RT_CLASS_STREAM.
 	RTClass pnio.RTClass
 	// ActivityTimeout is the CM initiator activity timeout; zero means
-	// 10 s.
+	// 10 s. It also bounds the wait for the device's first input frame,
+	// counted from the ApplicationReady: the input data hold time starts
+	// with that frame.
 	ActivityTimeout time.Duration
 	// RTATimeoutFactor (units of 100 ms) and RTARetries configure the
 	// alarm transport; zero means 5 and 3.
@@ -873,7 +875,12 @@ func (d *Device) session() (ran bool, err error) {
 	case <-d.helloWake:
 	default:
 	}
-	a.consumer.Arm(time.Now())
+	// The input data hold time starts with the device's first input frame;
+	// until then ActivityTimeout, counted from here, bounds the wait. A
+	// consumer does not check the data hold time before its first frame
+	// (p-net's CPM, state FRUN: src/common/pf_cpm_driver_sw.c); a device
+	// may start its inputs after the ApplicationReady.
+	a.consumer.WaitFirstFrame(time.Now())
 	d.c.log.Infof("controller: %s: AR %s running", d.cfg.StationName, a.uuid)
 	select {
 	case err := <-a.failed:
@@ -1286,6 +1293,10 @@ func (d *Device) startCyclic(a *arState, mac ethernet.MAC) {
 	a.provTask = d.c.sched.Add(cycle, func(time.Time) { a.provider.Tick(ctx) })
 	a.wdTask = d.c.sched.Add(cycle, func(now time.Time) {
 		if a.consumer.Check(now) {
+			if a.consumer.Stats().Received == 0 {
+				a.fail(fmt.Errorf("controller: %s: %w: no input frame within the activity timeout %s", d.cfg.StationName, profinet.ErrTimeout, d.cfg.ActivityTimeout))
+				return
+			}
 			a.fail(fmt.Errorf("controller: %s: %w: input data hold time expired", d.cfg.StationName, profinet.ErrTimeout))
 		}
 	})

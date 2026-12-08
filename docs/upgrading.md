@@ -3,6 +3,35 @@
 What an application changes when it moves to a release whose notes have a
 "Breaking" section. Releases without one need nothing.
 
+## v0.32.0
+
+The Go API is compatible (additions only). Cyclic data starts with the
+peer's first frame (issue #148).
+
+### device
+
+- An IOCAR has a new state between ApplicationReadyPending and Data:
+  `ARStateWaitData`, until the controller's first output frame arrives. A
+  switch over `ARState` that lists every state needs a case for it; code
+  that waits for `ARStateData` needs no change. A handler sees
+  ApplicationReadyPending → WaitData → Data, or ApplicationReadyPending →
+  Data when the outputs came first.
+- An AR whose controller sends no output frame ends with
+  `pnio.AbortCMITimeout` after its CM activity timeout
+  (ActivityTimeoutFactor × 100 ms), not with `pnio.AbortConsumerDHT` one
+  data hold time after Data.
+- The CM activity timer is restarted by every record read or write of the
+  AR, so a controller that keeps reading during startup keeps its AR.
+- A test that plays the controller by hand sends an output frame after
+  the ApplicationReady, or waits for `ARStateWaitData` instead of
+  `ARStateData`.
+
+### controller
+
+- A device that sends no input frame after the ApplicationReady fails
+  after `ActivityTimeout` (default 10 s) with `profinet.ErrTimeout`, not
+  after one data hold time.
+
 ## v0.31.0
 
 The Go API is compatible (additions only). `rt.Provider` and

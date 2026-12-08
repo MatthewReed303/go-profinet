@@ -603,13 +603,28 @@ func (c *Consumer) Check(now time.Time) bool {
 }
 
 // Arm ends the startup grace: from now, the data hold time applies even
-// when no frame has arrived yet. The owner calls it once the AR is
-// established, when the provider must be sending.
+// when no frame has arrived yet. The device and the controller no longer
+// call it (v0.32.0): the data hold time starts with the first frame
+// ([Consumer.WaitFirstFrame]).
 func (c *Consumer) Arm(now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.have && !c.armed {
 		c.armed = true
+		c.lastRx = now
+	}
+}
+
+// WaitFirstFrame restarts the startup grace at now, in place of [Consumer.Arm]:
+// the data hold time starts with the first frame, and the consumer expires
+// if none arrives within StartupGrace of now. The controller calls it at
+// the ApplicationReady: a consumer does not check the data hold time
+// before its first frame (p-net's CPM, state FRUN). It changes nothing once
+// a frame has arrived, the consumer is armed or it expired.
+func (c *Consumer) WaitFirstFrame(now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.have && !c.armed && !c.expired {
 		c.lastRx = now
 	}
 }

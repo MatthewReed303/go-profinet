@@ -96,9 +96,11 @@ func (d *Device) alarmTo(ctx context.Context, a *ar, al Alarm) error {
 	}
 	// An AR owns its submodules from its Connect on, but its alarm
 	// endpoints are only set up later: the state, read under the AR's lock,
-	// orders the read of the endpoint after its write.
-	if a == nil || a.currentState() != ARStateData || a.alarmLow == nil {
-		return fmt.Errorf("device: alarm: %w: no AR in the Data state", profinet.ErrInvalidState)
+	// orders the read of the endpoint after its write. Alarms may go out
+	// from the controller's ApplicationReady confirmation on, in WaitData
+	// too (p-net enables its alarm transmitter there, pf_cmdev.c).
+	if a == nil || (a.currentState() != ARStateData && a.currentState() != ARStateWaitData) || a.alarmLow == nil {
+		return fmt.Errorf("device: alarm: %w: no AR in the Data or WaitData state", profinet.ErrInvalidState)
 	}
 	return d.sendAlarm(ctx, a, al, m.IdentNumber, sm.IdentNumber)
 }

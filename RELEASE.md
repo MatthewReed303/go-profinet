@@ -26,6 +26,95 @@ section ending with a `---` line and no `---` line inside a section.
 
 ---
 
+## v0.32.0
+
+**Date:** 2026-12-07
+**Previous release:** v0.31.0
+
+## Summary
+
+Cyclic data now starts the way rt-labs p-net starts it: a consumer's data
+hold time starts with its first frame, not when the AR is established
+(issue #148). The device waits in a new AR state, WaitData, after the
+ApplicationReady until the controller's first output frame arrives. Its CM
+activity timer bounds that wait, and record reads and writes restart the
+timer. The controller waits for the device's first input frame at most
+`ActivityTimeout` after the ApplicationReady. A controller whose outputs
+start after one data hold time (CODESYS Control Win V3 x64 3.5.22 with a
+just started application, 16 ms cycle, DataHoldFactor 3) no longer has its
+first ARs aborted. The Go API is compatible (additions only); behaviour
+changes (Breaking, below; [docs/upgrading.md](docs/upgrading.md)).
+
+## Changes
+
+### Added
+
+- **`device.ARStateWaitData`**: an IOCAR goes ApplicationReadyPending →
+  WaitData → Data, or straight to Data when the controller's first output
+  frame came before the ApplicationReady confirmation (always after a
+  re-parameterization). Its value follows `ARStateClosed`, so the values
+  of the other states are unchanged.
+- **`rt.Consumer.WaitFirstFrame`**: restarts the startup grace in place of
+  `Consumer.Arm`, so the data hold time starts with the first frame.
+
+### Breaking
+
+- **device**: the AR reaches Data at the controller's first output frame
+  whose DataStatus is valid or from a backup, after the ApplicationReady
+  (p-net, src/device/pf_cmdev.c: WDATA, Ready4DATA). Until then it is in
+  WaitData. `SendAlarm` and the diagnosis alarms work in WaitData (p-net
+  enables its alarm transmitter at the ApplicationReady confirmation);
+  PrmBegin, the plug handover and the system-redundancy acknowledges wait
+  for Data.
+- **device**: the output data hold time starts with the first output frame
+  (p-net, src/common/pf_cpm_driver_sw.c: FRUN). An AR without output frames
+  now ends with `pnio.AbortCMITimeout` when its CM activity timeout expires,
+  instead of `pnio.AbortConsumerDHT` one data hold time after Data.
+- **device**: the CM activity timer runs through WaitData and stops at
+  Data. Every record read or write of the AR restarts it (p-net,
+  src/device/pf_cmsm.c); before, it was a fixed deadline from the Connect.
+- **controller**: the input data hold time starts with the device's first
+  input frame. Without one, the AR fails `ActivityTimeout` after the
+  ApplicationReady with `profinet.ErrTimeout` ("no input frame within the
+  activity timeout"), instead of one data hold time after it.
+
+### Tests
+
+- device: WaitData until the first output frame and the data hold time
+  from it (`TestWaitData`), the CM activity timeout in WaitData, an invalid
+  frame that does not end WaitData, the timer restarted by reads and
+  writes, alarms in WaitData, and a declared profile record at 0xB100 in
+  `TestRecords`. controller: the input data hold time from the first frame
+  and the bound without one. rt: `Consumer.WaitFirstFrame`.
+- device: `TestConnectResources` no longer opens all 65534 alarm
+  endpoints, one goroutine each, to exhaust the alarm references. Under
+  `-race` it took about 2.4 GB, and the Extended workflow's stress job
+  (`go test -race -count=10 ./...`) lost its runner from 2026-12-05 on. A
+  test-only hook in the device now gives the AR a 0 reference;
+  `alarm.TestAllocRefExhausted` covers the exhaustion itself.
+- mrp: `TestNotificationFailuresCounted` could miss its only change,
+  which happened before the test installed its callback (since v0.30.0).
+  The second port's link-up is now the change it counts.
+- e2e: `TestRecovery` and `TestSharedOwnershipTimeout` wait for cyclic
+  data before they cut a link. Before the first frame, only the activity
+  timeouts end an AR.
+
+### Notes
+
+- Records in a profile's range 0xB000–0xBFFF (IO-Link port parameters at
+  0xB100, the other half of issue #148) have been accepted since v0.22.0
+  (#109); the reporter's fork predates it.
+- The issue proposed an opt-in `HoldFromFirstFrame` (reporter's fork,
+  Fab21-Hochschule-Dusseldorf/go-profinet 69975c3). It is not adopted:
+  p-net starts the data hold time with the first frame as its normal
+  behaviour, so it is the default here, with the
+  WaitData state and the CM activity timer handover that an option alone
+  would have missed.
+- The standard's text was not read; LIMITATIONS.md (Timing) says what the
+  behaviour rests on.
+
+---
+
 ## v0.31.0
 
 **Date:** 2026-12-05
