@@ -48,10 +48,11 @@ jobs:
 
       - name: Build the reference images
         # Once more on failure: a Debian mirror mid-sync fails apt-get with
-        # a hash mismatch now and then.
+        # a hash mismatch now and then. INTEROP_PIN=1 checks the checkout out
+        # at INTEROP_REF and verifies it on each attempt.
         run: |
-          make interop-images PROFINET_INTEROP_DIR="$RUNNER_TEMP/profinet-interop" ||
-            { sleep 30; make interop-images PROFINET_INTEROP_DIR="$RUNNER_TEMP/profinet-interop"; }
+          make interop-images INTEROP_PIN=1 PROFINET_INTEROP_DIR="$RUNNER_TEMP/profinet-interop" ||
+            { sleep 30; make interop-images INTEROP_PIN=1 PROFINET_INTEROP_DIR="$RUNNER_TEMP/profinet-interop"; }
 
       - name: Interop tests
         run: make test-interop

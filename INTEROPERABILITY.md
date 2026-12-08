@@ -263,7 +263,7 @@ Recorded, not worked around in go-profinet:
 |------|-------------|
 | p-net | plugs any module the controller expects (logged as "unknown") instead of reporting it in a ModuleDiffBlock, so a wrong module cannot be detected against p-net; answers an unknown record index with `DE 80 A0 00` (application read error) rather than invalid index; the veth speed check has to be patched out of its Connect; the tested tree predates its v1.0.2 security fixes |
 | profinet-py | writes I&M1 with BlockLength 58 and two padding octets (the block is 56); `read_all_diagnosis` reads 0xF000 and decodes it as diagnosis |
-| profinet-rs | sends DCP Signal with BlockQualifier 0x0001 and SignalValue 0x001E, where profinet-py and go-profinet use 0x0100; go-profinet refuses it with DCP error 5. It reads 0x8029, which go-profinet does not serve (LIMITATIONS.md) |
+| profinet-rs | sends DCP Signal with BlockQualifier 0x0001 and SignalValue 0x001E (a duration in 100 ms units); Wireshark names only 0x0100 "Flash Once", which profinet-py sends and go-profinet accepts, so go-profinet refuses it with DCP error 5 and is not widened for it. Likely a profinet-rs encoding defect; IEC 61158-6-10 is not public and was not read. It reads 0x8029, which go-profinet does not serve (LIMITATIONS.md), so its safe shutdown stays unverified (n/a); the order A5 → safe image → release is checked at the device. Its adapter sends a frame to its own MAC every 20 ms so that libpcap's reads return on a quiet veth network: the results record it, and timing seen with profinet-rs is qualified by it |
 | pnio-rs | answers diagnosis indices and I&M4 with invalid index; rejects a Connect without exact ModuleDiff agreement |
 
 ## Not covered

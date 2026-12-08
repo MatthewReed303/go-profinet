@@ -152,18 +152,18 @@ l2-test: ## Run the real Layer 2 tests on a veth pair in a privileged container 
 # Reference implementations for 'make interop': otfabric/profinet-interop.
 # Its images are built locally (p-net and profinet-py are GPL and are not
 # published): make interop-images clones profinet-interop at
-# INTEROP_REF into PROFINET_INTEROP_DIR, unless that directory exists,
-# and builds every adapter image as profinet-interop-<adapter>:dev.
+# INTEROP_REF into PROFINET_INTEROP_DIR and builds every adapter image as
+# profinet-interop-<adapter>:dev. An existing directory is built as it is,
+# unless INTEROP_PIN=1 (CI): then it is checked out at INTEROP_REF and
+# verified on every attempt (scripts/interop-checkout.sh).
 INTEROP_REPO          ?= https://github.com/otfabric/profinet-interop.git
 INTEROP_REF           ?= v0.17.0
+INTEROP_PIN           ?= 0
 PROFINET_INTEROP_DIR  ?= ../profinet-interop
 PROFINET_INTEROP_RESULTS ?= interop-results
 
 interop-images: ## Build the profinet-interop reference images (needs Docker)
-	@if [ ! -d "$(PROFINET_INTEROP_DIR)" ]; then \
-		git clone --quiet "$(INTEROP_REPO)" "$(PROFINET_INTEROP_DIR)" && \
-		git -C "$(PROFINET_INTEROP_DIR)" checkout --quiet "$(INTEROP_REF)"; \
-	fi
+	@scripts/interop-checkout.sh "$(PROFINET_INTEROP_DIR)" "$(INTEROP_REPO)" "$(INTEROP_REF)" "$(INTEROP_PIN)"
 	@$(MAKE) -C "$(PROFINET_INTEROP_DIR)" images
 	@$(MAKE) -C "$(PROFINET_INTEROP_DIR)" image-pnet-profile
 

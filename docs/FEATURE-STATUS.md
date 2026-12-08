@@ -221,9 +221,10 @@ profinet-rs (`c9b6f15`, crate 0.6.0), a Rust port of profinet-py, is an
 IO-Controller and DCP tool in profinet-interop v0.17.0 with three tests
 (`TestProfinetRsController`, `TestProfinetRsRejectDCPSet`,
 `TestProfinetRsDCP`). It is not in the matrix above yet; a local run gave
-33 pass, 1 n/a (go-profinet does not serve 0x8029, LIMITATIONS.md) and 1
-deviation (it sends DCP Signal with SignalValue 0x001E, which go-profinet
-refuses). It shares profinet-py's lineage, so it is no second independent
+36 pass, 1 n/a (go-profinet does not serve 0x8029, so profinet-rs cannot
+verify its safe shutdown; LIMITATIONS.md) and 1 deviation (it sends DCP
+Signal with SignalValue 0x001E, likely an encoding defect of profinet-rs,
+which go-profinet refuses). It shares profinet-py's lineage, so it is no second independent
 controller.
 
 No independent IO-Controller runs in CI for go-profinet's device in

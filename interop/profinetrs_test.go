@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/otfabric/go-profinet/pnio"
 )
 
 // profinet-rs (pasrom/profinet-rs) is a Rust port of profinet-py: its
@@ -23,6 +25,9 @@ import (
 // DCP Set lock (RejectDCPsetRequests) in the IO AR and the Device-Access
 // AR, parameterisation records written between Connect and PrmEnd, and
 // RPC responses matched by activity UUID and sequence number.
+//
+// The profinet-rs adapter sends a frame to its own MAC every 20 ms (its
+// quiet-network tick, see tickNote); each test records it.
 
 // prsReport is the controller report of the profinet-rs adapter.
 type prsReport struct {
@@ -37,8 +42,24 @@ type prsReport struct {
 		Frames float64 `json:"frames"`
 		Values float64 `json:"values"`
 	} `json:"inputs"`
-	Alarms []map[string]any `json:"alarms"`
-	Lines  []map[string]any `json:"lines"`
+	Alarms      []map[string]any `json:"alarms"`
+	Lines       []map[string]any `json:"lines"`
+	CaptureTick map[string]any   `json:"captureTick"`
+}
+
+// tickNote describes the adapter's quiet-network tick (profinet-interop
+// contract 1.8): a frame the adapter sends to its own MAC so that
+// profinet-rs's libpcap reads return on a quiet veth network. It does not
+// reach the device, but it wakes profinet-rs's reads, so each test records
+// it in the evidence of its first check.
+func tickNote(tick map[string]any) string {
+	if tick == nil {
+		return "capture tick: not reported"
+	}
+	if tick["active"] != true {
+		return fmt.Sprintf("capture tick: off (%v ms, error %v)", tick["intervalMs"], tick["error"])
+	}
+	return fmt.Sprintf("capture tick: active, every %v ms, %v frames", tick["intervalMs"], tick["frames"])
 }
 
 func (r *prsReport) step(name string) (ok bool, value any, err string, found bool) {
@@ -65,17 +86,6 @@ func parsePrs(t *testing.T, out []byte) *prsReport {
 	return &r
 }
 
-// deviceOutputs lists the output events of the device as SLOT:SUBSLOT=HEX.
-func deviceOutputs(evs []map[string]any) map[string]bool {
-	out := map[string]bool{}
-	for _, ev := range evs {
-		if ev["event"] == "output" {
-			out[fmt.Sprintf("%v:%v=%v", ev["slot"], ev["subslot"], ev["data"])] = true
-		}
-	}
-	return out
-}
-
 // TestProfinetRsController: profinet-rs as IO-Controller of go-profinet's
 // IO-Device, configured from the GSDML the device generates: records over
 // a Device-Access AR, ReadImplicit, then a cyclic IOCARSingle AR that
@@ -94,7 +104,7 @@ func TestProfinetRsController(t *testing.T) {
 		"--gsdml", "/share/otf-dut.xml", "--duration", "3", "--cycle-ms", "32", "--watchdog-factor", "10",
 		"--initial-level", "0xa5", "--prm-write", "2:1:0x10:0007",
 		"--tolerate-missing-io-records"))
-	e.expect("DCP discovery by profinet-rs", r.ok("discover"), "%v", r.Steps)
+	e.expect("DCP discovery by profinet-rs", r.ok("discover"), "%s; %v", tickNote(r.CaptureTick), r.Steps)
 	e.expect("Device-Access AR (IOSAR) opened by profinet-rs", r.ok("device-access"), "%s", r.errOf("device-access"))
 	e.expect("Read I&M0 over the Device-Access AR", r.ok("read 0:1:0xAFF0") && strings.HasPrefix(r.val("read 0:1:0xAFF0"), "00200038"), "%s %s", r.val("read 0:1:0xAFF0"), r.errOf("read 0:1:0xAFF0"))
 	e.expect("Write and read a user record", r.ok("write 2:1:0x10:0005") && r.val("read 2:1:0x10") == "0005", "%s %s", r.val("read 2:1:0x10"), r.errOf("write 2:1:0x10:0005"))
@@ -122,9 +132,7 @@ func TestProfinetRsController(t *testing.T) {
 			writes = append(writes, fmt.Sprintf("%v:%v:%v=%v", ev["slot"], ev["subslot"], ev["index"], ev["data"]))
 		}
 	}
-	e.expect("Parameterisation record written between Connect and PrmEnd (--prm-write)", strings.Contains(strings.Join(writes, ","), "2:1:16=0007"), "%v", writes)
-	outputs := deviceOutputs(evs)
-	e.expect("Cyclic output from profinet-rs at the device, then its safe image", outputs["2:1=a5000000"] && outputs["2:1=00000000"], "%v", outputs)
+	e.expect("Parameterisation record 2:1:0x10 = 0007 written to the device (--prm-write)", strings.Contains(strings.Join(writes, ","), "2:1:16=0007"), "%v", writes)
 	var arTypes []string
 	for _, ev := range evs {
 		if ev["event"] == "ar" && ev["to"] == "Data" {
@@ -133,21 +141,9 @@ func TestProfinetRsController(t *testing.T) {
 	}
 	e.expect("IOSAR (Device-Access) and IOCARSingle ARs from profinet-rs", strings.Contains(strings.Join(arTypes, ","), "IOSAR") && strings.Contains(strings.Join(arTypes, ","), "IOCARSingle"), "%v", arTypes)
 	e.expect("Diagnosis alarm acknowledged by profinet-rs", hasEvent(evs, "alarm-ack") && hasEvent(evs, "diagnosis-sent"), "%v", last(evs, "alarm-ack"))
-	// profinet-rs reads RecordOutputDataObjectElement (0x8029) before it
-	// drives outputs and after its safe shutdown; go-profinet does not
-	// serve 0x8029 (LIMITATIONS.md), so the adapter passes
-	// --tolerate-missing-io-records and profinet-rs ends with an
-	// unverified safe shutdown (exit 1).
-	e.result.na("Safe output image read back by the controller (0x8029)", "go-profinet does not serve RecordOutputDataObjectElement (0x8029); profinet-rs reports an unverified safe shutdown")
-	e.expect("0x8029 answered with invalid index, as go-profinet documents", func() bool {
-		for _, l := range r.Lines {
-			if l["type"] == "error" && l["read"] == "safe_shutdown_readback" && strings.Contains(str(l["msg"]), "0xDE80B000") {
-				return true
-			}
-		}
-		return false
-	}(), "%v", r.Lines)
+	prsShutdown(e, r, evs)
 	pcap := stop()
+	prsPrmOrder(e, pcap)
 	e.oracles(pcap)
 	// What profinet-rs does differently from profinet-py, as tshark
 	// decodes it: one ExpectedSubmoduleBlockReq (0x0104) per slot, each
@@ -163,6 +159,97 @@ func TestProfinetRsController(t *testing.T) {
 		apis = fr[0].Fields["pn_io.number_of_apis"]
 	}
 	e.expect("tshark fields: profinet-rs's Connect has one ExpectedSubmoduleBlockReq per slot (slots 0 to 3), each with one API", len(fr) == 1 && esb == 4 && len(apis) == 6 && allEqual(apis, "1"), "%d %v %+v", esb, apis, fr)
+}
+
+// prsShutdown checks profinet-rs's commanded safe shutdown of the cyclic
+// AR, in order: the device applies the commanded output A5, then the safe
+// image 00 (the last output it applies), then the AR closes by release, not
+// by abort. profinet-rs verifies the safe image by reading
+// RecordOutputDataObjectElement (0x8029), which go-profinet does not serve
+// (LIMITATIONS.md): that readback is n/a, and the one failure allowed is the
+// 0x8029 read answered with invalid index (0xDE80B000). Any other error, a
+// lost AR or a process that had to be killed fails.
+func prsShutdown(e *env, r *prsReport, evs []map[string]any) {
+	var seq []string
+	for _, ev := range evs {
+		if ev["event"] == "output" && ev["slot"] == 2.0 && ev["subslot"] == 1.0 {
+			if d := str(ev["data"]); len(seq) == 0 || seq[len(seq)-1] != d {
+				seq = append(seq, d)
+			}
+		}
+	}
+	a5 := -1
+	for i, d := range seq {
+		if d == "a5000000" {
+			a5 = i
+			break
+		}
+	}
+	e.expect("Device applies profinet-rs's output A5, then the safe image 00 as its last output", a5 >= 0 && a5 < len(seq)-1 && seq[len(seq)-1] == "00000000", "%v", seq)
+	lastOut, closed, reason := -1, -1, ""
+	for i, ev := range evs {
+		switch {
+		case ev["event"] == "output" && ev["slot"] == 2.0 && ev["subslot"] == 1.0:
+			lastOut = i
+		case ev["event"] == "ar" && ev["type"] == "IOCARSingle" && ev["to"] == "Closed":
+			closed, reason = i, str(ev["reason"])
+		}
+	}
+	e.expect("Cyclic AR (IOCARSingle) closed by profinet-rs's release after the safe image", closed > lastOut && reason == pnio.AbortReason(0).String(), "closed at %d after output %d, reason %q", closed, lastOut, reason)
+	var unexpected []map[string]any
+	readbacks := 0
+	for _, l := range r.Lines {
+		switch l["type"] {
+		case "error":
+			if (l["read"] == "safe_shutdown_readback" || l["read"] == "current_output") && strings.Contains(str(l["msg"]), "0xDE80B000") {
+				if l["read"] == "safe_shutdown_readback" {
+					readbacks++
+				}
+				continue
+			}
+			unexpected = append(unexpected, l)
+		case "refused", "transport_error", "ar_lost":
+			unexpected = append(unexpected, l)
+		}
+	}
+	e.expect("Safe shutdown: no error besides the 0x8029 reads answered with invalid index", len(unexpected) == 0 && readbacks > 0, "%v", unexpected)
+	var safe map[string]any
+	for _, l := range r.Lines {
+		if l["type"] == "safe_shutdown" {
+			safe = l
+		}
+	}
+	_, stopV, _, found := r.step("stop-cyclic")
+	stopM, _ := stopV.(map[string]any)
+	e.expect("profinet-rs ran its safe shutdown to the end and exited unverified (1), not killed", found && safe != nil && safe["verified_safe"] == false && stopM["exit"] == 1.0 && r.ok("cyclic-stats"), "safe %v stop %v", safe, stopM)
+	e.result.na("Safe output image read back by the controller (0x8029)", "go-profinet does not serve RecordOutputDataObjectElement (0x8029); profinet-rs reports an unverified safe shutdown")
+}
+
+// prsPrmOrder checks from the capture that profinet-rs writes the
+// parameterisation record of --prm-write in the cyclic AR between its
+// Connect and its PrmEnd: the Connect with IOCRs, the Write of 2:1:0x10 and
+// the Control with PrmEnd carry the same ARUUID, in that order.
+func prsPrmOrder(e *env, pcap string) {
+	fr := e.tsharkFields(pcap, "dcerpc.pkt_type == 0 && pn_io.ar_uuid", "dcerpc.opnum", "pn_io.ar_uuid", "pn_io.iocr_type", "pn_io.index", "pn_io.slot_nr", "pn_io.control_command.prmend")
+	first := func(f fieldFrame, k string) string {
+		if v := f.Fields[k]; len(v) > 0 {
+			return v[0]
+		}
+		return ""
+	}
+	ar, connect, write, prmEnd := "", -1, -1, -1
+	for _, f := range fr {
+		switch {
+		case first(f, "dcerpc.opnum") == "0" && first(f, "pn_io.iocr_type") != "":
+			ar, connect, write, prmEnd = first(f, "pn_io.ar_uuid"), f.Frame, -1, -1
+		case ar == "" || first(f, "pn_io.ar_uuid") != ar:
+		case first(f, "dcerpc.opnum") == "3" && first(f, "pn_io.index") == "0x0010" && first(f, "pn_io.slot_nr") == "0x0002" && write < 0:
+			write = f.Frame
+		case first(f, "dcerpc.opnum") == "4" && first(f, "pn_io.control_command.prmend") == "1" && prmEnd < 0:
+			prmEnd = f.Frame
+		}
+	}
+	e.expect("tshark fields: parameterisation record written in the cyclic AR between Connect and PrmEnd (same ARUUID)", ar != "" && connect < write && write < prmEnd, "AR %s: Connect %d, Write %d, PrmEnd %d", ar, connect, write, prmEnd)
 }
 
 // TestProfinetRsRejectDCPSet: profinet-rs sets RejectDCPsetRequests in the
@@ -202,7 +289,7 @@ func TestProfinetRsRejectDCPSet(t *testing.T) {
 	e.expect("DCP Set refused while profinet-rs's IO AR sets RejectDCPsetRequests", strings.Contains(str(io["error"]), "SET not possible by local reasons"), "%v", io)
 	waitExit(t, ctrl, 2*time.Minute)
 	r := parsePrs(t, logs(ctrl))
-	e.expect("IO AR with RejectDCPsetRequests established", r.ok("start-cyclic"), "%s", r.errOf("start-cyclic"))
+	e.expect("IO AR with RejectDCPsetRequests established", r.ok("start-cyclic"), "%s; %s", tickNote(r.CaptureTick), r.errOf("start-cyclic"))
 	da := e.start("prs-da", img, 3, "controller", "--station", "otf-dut", "--device-access-reject-dcp-set", "--read", "0:1:0xAFF0", "--hold", "6")
 	inData("IOSAR", 2)
 	got := setName("da")
@@ -231,6 +318,7 @@ func TestProfinetRsDCP(t *testing.T) {
 				Value any    `json:"value"`
 				Error string `json:"error"`
 			} `json:"steps"`
+			CaptureTick map[string]any `json:"captureTick"`
 		}
 		out := e.run(name, img, 3, 2*time.Minute, append([]string{"dcp"}, args...)...)
 		if err := json.Unmarshal(lastLine(out), &d); err != nil || len(d.Steps) == 0 {
@@ -240,10 +328,11 @@ func TestProfinetRsDCP(t *testing.T) {
 		if v == nil {
 			v = map[string]any{"value": d.Steps[0].Value, "error": d.Steps[0].Error}
 		}
+		v["captureTick"] = tickNote(d.CaptureTick)
 		return d.Steps[0].OK, v
 	}
 	ok, v := dcp("ident", "identify")
-	e.expect("DCP Identify all", ok && strings.Contains(str(v["value"]), "otf-dut"), "%v", v)
+	e.expect("DCP Identify all", ok && strings.Contains(str(v["value"]), "otf-dut"), "%s; %v", v["captureTick"], v["value"])
 	ok, v = dcp("setname", "set-name", "rs-renamed", "--mac", mac)
 	e.expect("DCP Set NameOfStation", ok, "%v", v)
 	e.expect("Device applies the name", e.eventually(dev, 5*time.Second, func(m map[string]any) bool { return m["event"] == "name" && m["name"] == "rs-renamed" }), "")
@@ -253,11 +342,15 @@ func TestProfinetRsDCP(t *testing.T) {
 	e.expect("DCP ResetToFactory (reset communication parameters)", ok, "%v", v)
 	e.expect("Device reports the reset", e.eventually(dev, 5*time.Second, named("reset")), "")
 	// profinet-rs sends Control/Signal with BlockQualifier 0x0001 and the
-	// duration in 100 ms units as the value (0x001E for its 3 s); profinet-py
-	// sends SignalValue 0x0100 (flash once), the one value go-profinet
-	// accepts. go-profinet refuses the other with "SET not possible".
+	// duration in 100 ms units as the value (0x001E for its 3 s). Wireshark's
+	// dissector names one SignalValue, 0x0100 "Flash Once"; profinet-py
+	// sends 0x0100 and calls it the only value IEC 61158-6-10 defines.
+	// go-profinet accepts 0x0100 only and refuses the other with "SET not
+	// possible"; it is not widened for this peer. Likely a profinet-rs
+	// encoding defect; IEC 61158-6-10 itself is not public and was not read
+	// (profinet-interop waiver profinet-rs-signal-value).
 	ok, v = dcp("signal", "signal", "--mac", mac)
-	e.result.deviation("DCP Signal by profinet-rs", "profinet-rs sends Control/Signal with BlockQualifier 0x0001 and SignalValue 0x001E (a duration in 100 ms units); go-profinet accepts SignalValue 0x0100 (flash once), which profinet-py sends, and answers SET not possible")
+	e.result.deviation("DCP Signal by profinet-rs", "profinet-rs sends Control/Signal with BlockQualifier 0x0001 and SignalValue 0x001E (a duration in 100 ms units); Wireshark names only 0x0100 (Flash Once), which profinet-py sends and go-profinet accepts; go-profinet answers SET not possible. Likely a profinet-rs encoding defect (IEC 61158-6-10 not read)")
 	e.expect("DCP Signal with SignalValue 0x001E refused with SET not possible", !ok && v["dcp_error"] == 5.0, "%v", v)
 	e.oracles(stop())
 }

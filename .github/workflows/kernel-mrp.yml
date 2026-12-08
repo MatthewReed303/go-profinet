@@ -93,8 +93,7 @@ jobs:
 
       - name: Build the reference images (the MRP peers and the decoders)
         run: |
-          git clone --quiet https://github.com/otfabric/profinet-interop.git "$RUNNER_TEMP/profinet-interop"
-          git -C "$RUNNER_TEMP/profinet-interop" checkout --quiet "$INTEROP_REF"
+          scripts/interop-checkout.sh "$RUNNER_TEMP/profinet-interop" https://github.com/otfabric/profinet-interop.git "$INTEROP_REF" 1
           make -C "$RUNNER_TEMP/profinet-interop" image-mrp image-umrp image-scapy image-tshark
 
       - name: MRP test in the micro-VM
