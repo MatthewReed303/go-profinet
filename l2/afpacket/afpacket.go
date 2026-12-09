@@ -95,6 +95,11 @@ const (
 	// every architecture.
 	packetAuxdata = 8
 
+	// tpStatusCsumNotReady (TP_STATUS_CSUMNOTREADY): the frame's
+	// transport checksum is not yet computed (the kernel set
+	// CHECKSUM_PARTIAL: a frame sent with checksum offload, by this host or
+	// through a virtual link such as a veth pair).
+	tpStatusCsumNotReady  = 1 << 3
 	tpStatusVLANValid     = 1 << 4
 	tpStatusVLANTPIDValid = 1 << 6
 )
@@ -320,8 +325,12 @@ func (p *Port) ReadFrame(ctx context.Context, b []byte) (int, error) {
 			continue
 		}
 		frame := buf[:n]
+		status, _ := auxStatus(p.oob[:oobn])
 		if tci, tpid, ok := vlanFromAux(p.oob[:oobn]); ok && n >= 12 {
 			frame = insertTag(buf, n, tpid, tci)
+		}
+		if status&tpStatusCsumNotReady != 0 {
+			completeChecksum(frame)
 		}
 		return copy(b, frame), nil
 	}
@@ -388,24 +397,43 @@ func (p *Port) recv(buf []byte) (n, oobn int, pkttype uint8, err error) {
 // vlanFromAux returns the tag the kernel removed, from the auxiliary
 // data (a walk over the control messages that allocates nothing).
 func vlanFromAux(oob []byte) (tci, tpid uint16, ok bool) {
+	data, ok := auxdata(oob)
+	if !ok {
+		return 0, 0, false
+	}
+	status := binary.NativeEndian.Uint32(data[auxStatusOff:])
+	if status&tpStatusVLANValid == 0 {
+		return 0, 0, false
+	}
+	tpid = uint16(ethernet.EtherTypeVLAN)
+	if v := binary.NativeEndian.Uint16(data[auxVLANTPIDOff:]); status&tpStatusVLANTPIDValid != 0 && v != 0 {
+		tpid = v
+	}
+	return binary.NativeEndian.Uint16(data[auxVLANTCIOff:]), tpid, true
+}
+
+// auxStatus returns tp_status of the auxiliary data.
+func auxStatus(oob []byte) (uint32, bool) {
+	data, ok := auxdata(oob)
+	if !ok {
+		return 0, false
+	}
+	return binary.NativeEndian.Uint32(data[auxStatusOff:]), true
+}
+
+// auxdata returns the struct tpacket_auxdata among the control messages
+// (a walk that allocates nothing).
+func auxdata(oob []byte) ([]byte, bool) {
 	for len(oob) >= syscall.SizeofCmsghdr {
 		l, ok := cmsgLen(oob)
 		if !ok || l < syscall.SizeofCmsghdr || l > len(oob) {
-			return 0, 0, false
+			return nil, false
 		}
 		data := oob[cmsgAlign(syscall.SizeofCmsghdr):l]
 		level := binary.NativeEndian.Uint32(oob[cmsgLevelOff:])
 		typ := binary.NativeEndian.Uint32(oob[cmsgTypeOff:])
 		if level == syscall.SOL_PACKET && typ == packetAuxdata && len(data) >= sizeofAuxdata {
-			status := binary.NativeEndian.Uint32(data[auxStatusOff:])
-			if status&tpStatusVLANValid == 0 {
-				return 0, 0, false
-			}
-			tpid = uint16(ethernet.EtherTypeVLAN)
-			if v := binary.NativeEndian.Uint16(data[auxVLANTPIDOff:]); status&tpStatusVLANTPIDValid != 0 && v != 0 {
-				tpid = v
-			}
-			return binary.NativeEndian.Uint16(data[auxVLANTCIOff:]), tpid, true
+			return data, true
 		}
 		next := cmsgAlign(l)
 		if next >= len(oob) {
@@ -413,7 +441,7 @@ func vlanFromAux(oob []byte) (tci, tpid uint16, ok bool) {
 		}
 		oob = oob[next:]
 	}
-	return 0, 0, false
+	return nil, false
 }
 
 // cmsgLen returns cmsg_len, a size_t, of the control message at the start
