@@ -150,6 +150,11 @@ func TestHelloLinkFlap(t *testing.T) {
 			ars := dev.ARs()
 			return len(ars) == 1 && ars[0].State == device.ARStateData
 		})
+		// And the controller has taken a qualifying input frame: before
+		// it, the controller's data hold time does not run (v0.32.0),
+		// so a link lost then is seen only at the 10 s activity timeout,
+		// the whole of the wait below (failed once under make check).
+		eventually(t, 5*time.Second, "the controller's first input frame", func() bool { return cd.Stats().Consumer.Received > 0 })
 		dn.ep.SetLinkUp(false)
 		eventually(t, 10*time.Second, "AR lost", func() bool { st, _ := cd.State(); return st != controller.StateRunning })
 		// The failed reconnects stretch the backoff to 20 s.

@@ -130,25 +130,23 @@ either cannot decode, or that tshark warns about, fails the test unless it
 is an attributed deviation of the peer.
 
 The Interop workflow builds the images of the profinet-interop release
-`INTEROP_REF` names (v0.20.0). The counts below are the matrix published in
-profinet-interop v0.18.0: 45 test runs of go-profinet ed3a01b (v0.32.0 and
-the profinet-rs tests) against profinet-interop e0a8cc8, generated
-2026-12-08, with pnio-rs v0.1.0. Since profinet-interop v0.19.0 the
-images build pnio-rs v0.2.0, which also answers DCP Get, Set
-NameOfStation, Signal and ResetToFactory (`TestPnioRsDCP`), sends LLDP with
-the PNIO PortStatus and ChassisMAC TLVs (`TestPnioRsLLDP`) and serves
-PDPortDataReal (0x802A) and PDRealData (0xF841) (`TestPnioRsController`).
-These checks pass in go-profinet's Interop run 48153619985 (with Kernel MRP
-run 48153625503) against the profinet-interop v0.20.0 sources; they join
-the counts when the matrix is regenerated.
+`INTEROP_REF` names (v0.20.1). The counts below are the matrix published in
+profinet-interop v0.20.1: 49 test runs of go-profinet v0.33.0 (69e6470)
+with the images of profinet-interop v0.20.0 (pnio-rs v0.2.0), Interop run
+48169238210 and Kernel MRP run 48169245332, generated 2026-12-08. They
+include pnio-rs v0.2.0's DCP Get, Set NameOfStation, Signal and
+ResetToFactory (`TestPnioRsDCP`), its LLDP with the PNIO PortStatus and
+ChassisMAC TLVs (`TestPnioRsLLDP`), its PDPortDataReal (0x802A) and
+PDRealData (0xF841) (`TestPnioRsController`), and the first-output
+campaign against p-net and pnio-rs.
 
 | Peer | Version | go-profinet as | pass | fail | n/a | peer deviation |
 |------|---------|----------------|-----:|-----:|----:|---------------:|
-| rt-labs p-net | `ea5e554` | IO-Controller, DCP requester, LLDP agent | 76 | 0 | 1 | 1 |
+| rt-labs p-net | `ea5e554` | IO-Controller, DCP requester, LLDP agent | 83 | 0 | 1 | 1 |
 | p-net, profile-records variant (extended by OT Fabric, not independent) | `ea5e554` and `profile-records.sh` | IO-Controller | 16 | 0 | 0 | 0 |
-| pnio-rs | v0.1.0 | IO-Controller, DCP requester | 13 | 0 | 3 | 0 |
+| pnio-rs | v0.2.0 | IO-Controller, DCP requester, LLDP agent | 32 | 0 | 2 | 0 |
 | profinet-py | 0.6.6 | IO-Device, DCP responder | 59 | 0 | 1 | 1 |
-| profinet-rs (a port of profinet-py, not independent of it) | `c9b6f15`, crate 0.6.0 | IO-Device, DCP responder | 32 | 0 | 1 | 1 |
+| profinet-rs (a port of profinet-py, not independent of it) | `c9b6f15`, crate 0.6.0 | IO-Device, DCP responder | 34 | 0 | 0 | 1 |
 | pnio-dcp | 1.2.0 | DCP responder | 8 | 0 | 0 | 0 |
 | umrp | v4.0 | MRP manager, client and MRA | 32 | 0 | 0 | 2 |
 | microchip-ung/mrp | `177717e` (since profinet-interop v0.9.1 with the fix `ee224a1`, microchip-ung/mrp#4) | MRP manager, client and MRA (kernel, micro-VM) | 31 | 0 | 1 | 0 |
@@ -158,16 +156,17 @@ the counts when the matrix is regenerated.
 | tshark and scapy | | (decoders of our Hello, SNMP, UDP-RT, DHCP, APIData and profile-record frames) | 10 | 0 | 0 | 2 |
 
 The full matrix, feature by feature, with the evidence of each check, is
-[profinet-interop's MATRIX.md](https://github.com/otfabric/profinet-interop/blob/v0.18.0/docs/MATRIX.md)
-(45 test runs, 376 checks: 355 pass, 0 fail, 7 n/a, 14 deviations; the Interop workflow on amd64,
+[profinet-interop's MATRIX.md](https://github.com/otfabric/profinet-interop/blob/v0.20.1/docs/MATRIX.md)
+(49 test runs, 402 checks: 383 pass, 0 fail, 5 n/a, 14 deviations; the Interop workflow on amd64,
 the mrp rows from the Kernel MRP workflow's micro-VMs); the notes on each
 peer are in its
-[INTEROPERABILITY.md](https://github.com/otfabric/profinet-interop/blob/v0.18.0/docs/INTEROPERABILITY.md).
-The "n/a" are peer limits: pnio-rs has no diagnosis records and no DCP Set,
+[INTEROPERABILITY.md](https://github.com/otfabric/profinet-interop/blob/v0.20.1/docs/INTEROPERABILITY.md).
+The "n/a" are peer limits: pnio-rs has no diagnosis records,
 p-net and pnio-rs refuse PrmBegin in Data, profinet-py ignores the GSDML's
 UsedInSlots, and the kernel flushes its FDB where the mrp adapter cannot
 observe it. The deviations are profinet-py's I&M1 write with BlockLength
-58, umrp's MRA reclaiming the manager role as a client, and decoder
+58, profinet-rs's DCP Signal with SignalValue 0x001E, umrp's MRA
+reclaiming the manager role as a client, and decoder
 limits: scapy has no MRP and no DCP DHCP block class, and Wireshark
 decodes the data of DHCP options 61 and 255 only.
 

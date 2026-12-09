@@ -1,21 +1,21 @@
 # Support, feature and interop matrix
 
 What go-profinet supports, on what, how each feature is tested, and against
-what. Status: go-profinet v0.24.0 (2026-11-24); profinetctl v0.22.0 pins
-go-profinet v0.24.0. Main pins
-profinet-interop v0.20.0 (contract 1.8, tshark 4.4.19 and its `fields`, the
+what. Status: go-profinet v0.33.0 (2026-12-08); profinetctl v0.24.4 pins
+go-profinet v0.33.0. Main pins
+profinet-interop v0.20.1 (contract 1.8, tshark 4.4.19 and its `fields`, the
 profinet-py controller's records of any API and p-net's profile-records
 variant; its mrp image
 carries one microchip-ung/mrp fix, microchip-ung/mrp#4, since v0.9.1;
 scapy 2.8.0).
 
-The interop evidence is that of go-profinet v0.32.0 plus the profinet-rs
-tests (ed3a01b):
+The interop evidence is that of go-profinet v0.33.0:
 
-- The interop matrix below, published in profinet-interop v0.18.0, was
-  generated on 2026-12-08 from 45 test runs of go-profinet ed3a01b against
-  profinet-interop e0a8cc8. The matrix has 376 checks: 355 pass, 0 fail,
-  7 n/a and 14 peer deviations.
+- The interop matrix below, published in profinet-interop v0.20.1, was
+  generated on 2026-12-08 from 49 test runs of go-profinet v0.33.0
+  (69e6470) with the images of profinet-interop v0.20.0: Interop run
+  48169238210 and Kernel MRP run 48169245332. The matrix has 402 checks:
+  383 pass, 0 fail, 5 n/a and 14 peer deviations.
 - The Interop and Kernel MRP workflows run on pull requests that change
   code, weekly and by hand, not on pushes to `main`; a release is
   covered by the pull request run of its tree.
@@ -118,7 +118,7 @@ matrix (section 5).
 | DCP Hello, DeviceInitiative | ✅ | ✅ | ✅ `hello listen` | ✅ | p-net |
 | DCP DHCP blocks | ◐ codec; Set through a handler | ◐ codec | — | ✅ | decoders only |
 | DCP read-only mode, rate limits, audit | ✅ | n/a | n/a | ✅ | n/a (local policy) |
-| LLDP with the PNO TLVs, neighbor table; the device announces a TTL of 21 s (p-net v2.0.0's value; v0.25.0) | ✅ | ✅ reads PDRealData | ✅ `lldp neighbors`, `topology` | ✅ | p-net (`ea5e554`, before its 21 s change); pnio-rs v0.2.0 (`TestPnioRsLLDP`, and its PDPortDataReal and PDRealData read by the controller; not in the matrix yet); Net-SNMP (LLDP-MIB) |
+| LLDP with the PNO TLVs, neighbor table; the device announces a TTL of 21 s (p-net v2.0.0's value; v0.25.0) | ✅ | ✅ reads PDRealData | ✅ `lldp neighbors`, `topology` | ✅ | p-net (`ea5e554`, before its 21 s change); pnio-rs v0.2.0 (`TestPnioRsLLDP`, and its PDPortDataReal and PDRealData read by the controller); Net-SNMP (LLDP-MIB) |
 | Connect: IOCARSingle, legacy (RT_CLASS_1) and advanced (RT_CLASS_2) startup | ✅ | ✅ | ✅ `connect`, `ar` | ✅ | p-net, pnio-rs, profinet-py |
 | Device access AR (IOSAR) | ✅ | ✅ | ✅ record and I&M commands | ✅ | profinet-py |
 | Records: user, I&M0–4, WriteMultiple, ReadImplicit, ModuleDiff, identification, diagnosis, RecordInputData and RecordOutputData (0x8028, 0x8029 since v0.33.0) | ✅ | ✅ | ✅ | ✅ | p-net, pnio-rs, profinet-py; 0x8029: p-net (decoded), profinet-rs (verifies its safe shutdown with it) |
@@ -174,37 +174,36 @@ libraries (go-modbus, go-ethernetip, go-canbus, …):
 
 Each peer runs in a container of
 [profinet-interop](https://github.com/otfabric/profinet-interop) against
-go-profinet (the Interop workflow builds v0.20.0; the counts below are the
-matrix of 2026-12-08, 45 test runs of go-profinet ed3a01b, published in
-profinet-interop v0.18.0); every exchange is captured and decoded
+go-profinet (the Interop workflow builds v0.20.1; the counts below are the
+matrix of 2026-12-08, 49 test runs of go-profinet v0.33.0, published in
+profinet-interop v0.20.1); every exchange is captured and decoded
 by tshark and scapy. Full evidence, check by check:
-[MATRIX.md](https://github.com/otfabric/profinet-interop/blob/v0.18.0/docs/MATRIX.md).
+[MATRIX.md](https://github.com/otfabric/profinet-interop/blob/v0.20.1/docs/MATRIX.md).
 
 | Peer | go-profinet as | DCP | LLDP | AR, startup | Records, I&M | Alarms | Cyclic | Shared device | Port checks | Re-param. | MRP | MRA | SNMP | pass | fail | n/a | dev. |
 |---|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|---:|---:|---:|---:|
-| rt-labs p-net `ea5e554` (device) | controller | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ 1 ms | ✅ | ✅ | n/a¹ | | | | 76 | 0 | 1 | 1 |
+| rt-labs p-net `ea5e554` (device) | controller | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ 1 ms | ✅ | ✅ | n/a¹ | | | | 83 | 0 | 1 | 1 |
 | p-net `ea5e554`, profile-records variant (device; extended by OT Fabric, not independent) | controller | | | ✅ | ✅⁸ | | | | | | | | | 16 | 0 | 0 | 0 |
-| pnio-rs v0.1.0 (device) | controller | ◐² | | ✅ | ✅³ | | ✅ | | | n/a¹ | | | | 13 | 0 | 3 | 0 |
+| pnio-rs v0.2.0 (device) | controller | ✅² | ✅² | ✅ | ✅³ | | ✅ | | | n/a¹ | | | | 32 | 0 | 2 | 0 |
 | profinet-py 0.6.6 (controller) | device | ✅ | | ✅ | ✅⁴ | ✅ | ✅ | | | ✅ | | | | 59 | 0 | 1 | 1 |
-| profinet-rs `c9b6f15`, crate 0.6.0 (controller; a port of profinet-py, not independent of it) | device | ✅⁹ | | ✅ | ✅ | ✅ | ✅ | | | | | | | 32 | 0 | 1 | 1 |
+| profinet-rs `c9b6f15`, crate 0.6.0 (controller; a port of profinet-py, not independent of it) | device | ✅⁹ | | ✅ | ✅ | ✅ | ✅ | | | | | | | 34 | 0 | 0 | 1 |
 | pnio-dcp 1.2.0 (DCP tool) | device | ✅ | | | | | | | | | | | | 8 | 0 | 0 | 0 |
 | umrp v4.0 (MRP node) | MRP node | | | | | | | | | | ✅ | ✅⁵ | | 32 | 0 | 0 | 2 |
 | microchip-ung/mrp `177717e` on the Linux bridge (MRP node) | MRP node | | | | | | | | | | ✅⁶ | ✅ | | 31 | 0 | 1 | 0 |
 | Net-SNMP 5.9.3 (SNMP manager) | device | | ✅ LLDP-MIB | | | | | | | | | | ✅ | 29 | 0 | 0 | 0 |
 | tshark 4.4.19, scapy 2.8.0 (decoders) | every role | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | | | ✅ | ✅⁷ | ✅⁷ | ✅ | 59 | 0 | 0 | 9 |
-| **total** | | | | | | | | | | | | | | **355** | **0** | **7** | **14** |
+| **total** | | | | | | | | | | | | | | **383** | **0** | **5** | **14** |
 
 ✅ tested and passing · ◐ partly · empty: the peer does not have the
 feature. **n/a** and **dev.** are profinet-interop's outcomes: the peer
 lacks a feature the test needs, or deviates in an attributed way:
 
 1. p-net and pnio-rs refuse PrmBegin in Data; the AR keeps running.
-2. pnio-rs v0.1.0 answers Identify only: no DCP Get, Set, Signal or Reset.
-   pnio-rs v0.2.0 (profinet-interop v0.19.0 and later) answers DCP Get,
-   Set NameOfStation, Signal and ResetToFactory (`TestPnioRsDCP`), sends
-   LLDP (`TestPnioRsLLDP`) and serves PDPortDataReal and PDRealData
-   (`TestPnioRsController`): all pass in Interop run 48153619985; not in
-   this matrix yet.
+2. pnio-rs v0.2.0 answers DCP Get, Set NameOfStation, Signal and
+   ResetToFactory (`TestPnioRsDCP`), sends LLDP with the PNIO PortStatus
+   and ChassisMAC TLVs (`TestPnioRsLLDP`) and serves PDPortDataReal
+   (0x802A) and PDRealData (0xF841) (`TestPnioRsController`); v0.1.0
+   answered Identify only.
 3. pnio-rs has no diagnosis records.
 4. profinet-py writes I&M1 with BlockLength 58 (one deviation; tshark
    4.0.17 also flagged the two padding octets as stray, 4.4.19 does not);
@@ -226,9 +225,8 @@ lacks a feature the test needs, or deviates in an attributed way:
 9. profinet-rs (a Rust port of profinet-py, so no second independent
    controller) sends DCP Signal with SignalValue 0x001E, likely an
    encoding defect of profinet-rs, which go-profinet refuses (the
-   deviation); it reads 0x8029, which go-profinet v0.32.0 did not serve
-   (the n/a). Since v0.33.0 go-profinet serves 0x8029 and profinet-rs
-   verifies its safe shutdown with it (a local run: 38 pass, 1 deviation).
+   deviation). It reads 0x8029, which go-profinet serves since v0.33.0,
+   before its takeover and verifies its safe shutdown with it.
 
 No independent IO-Controller runs in CI for go-profinet's device in
 RT_CLASS_1/2 besides profinet-py (profinet-rs derives from it); CODESYS Control for Linux SL is a manual
