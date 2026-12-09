@@ -26,6 +26,40 @@ section ending with a `---` line and no `---` line inside a section.
 
 ---
 
+## v0.33.1
+
+**Date:** 2026-12-09
+**Previous release:** v0.33.0
+
+## Summary
+
+No change to the library: the API and behaviour are v0.33.0's. The
+interop evidence moves to profinet-interop v0.20.1, whose matrix is
+generated from go-profinet v0.33.0 with pnio-rs v0.2.0, and one e2e test
+no longer races the controller's activity timeout.
+
+## Changes
+
+### Tests
+
+- **`INTEROP_REF`** v0.20.0 → v0.20.1 (Makefile, Interop and Kernel MRP
+  workflows). docs/FEATURE-STATUS.md and INTEROPERABILITY.md quote its
+  matrix: 402 checks, 383 pass, 0 fail, 5 n/a, 14 peer deviations (49
+  test runs of v0.33.0, Interop run 48169238210 and Kernel MRP run
+  48169245332). pnio-rs v0.2.0 now has DCP Get, Set NameOfStation,
+  Signal, ResetToFactory, LLDP and PDEV records in the matrix.
+- **`TestHelloLinkFlap`** (e2e) waits for the controller's first
+  qualifying input frame before it drops the link. Since v0.32.0 the
+  controller's data hold time runs only from that frame, so a link lost
+  before it was seen at the 10 s activity timeout, the whole of the
+  test's wait.
+
+### Breaking
+
+None.
+
+---
+
 ## v0.33.0
 
 **Date:** 2026-12-08
