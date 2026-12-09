@@ -94,7 +94,7 @@ say so (apidiff against the previous release, [RELEASE.md](../RELEASE.md)).
 
 | Platform | Raw Ethernet backend | Tested in CI | Notes |
 |---|---|---|---|
-| Linux amd64, arm64 | AF_PACKET (`l2/afpacket`), allocation-free | the full test suite with the race detector; real veth pairs (`make l2-test`); Interop; Kernel MRP in micro-VMs | `CAP_NET_RAW` (and `CAP_NET_ADMIN` to set an IP) |
+| Linux amd64, arm64 | AF_PACKET (`l2/afpacket`), allocation-free; an IPv4 UDP/TCP checksum the kernel left to offload (`TP_STATUS_CSUMNOTREADY`) is completed | the full test suite with the race detector; real veth pairs (`make l2-test`); Interop; Kernel MRP in micro-VMs | `CAP_NET_RAW` (and `CAP_NET_ADMIN` to set an IP) |
 | macOS amd64, arm64 | BPF (`l2/bpf`) | the full test suite; a real feth pair | root or access to `/dev/bpf*` |
 | FreeBSD and other BSDs | BPF (`l2/bpf`) | cross-compiled only | |
 | Windows amd64, arm64 | Npcap (`l2/npcap`) | the full test suite (in-memory network) | not run against Npcap (the hosted runners have none) |

@@ -26,6 +26,37 @@ section ending with a `---` line and no `---` line inside a section.
 
 ---
 
+## v0.33.2
+
+**Date:** unreleased
+**Previous release:** v0.33.1
+
+## Summary
+
+`l2/afpacket` completes the transport checksum of an IPv4 UDP or TCP
+segment that the kernel hands over with it not yet computed
+(`TP_STATUS_CSUMNOTREADY`: a frame sent with checksum offload by the same
+host, or through a virtual link such as a veth pair, a container's
+interface). The frame reads as a network interface would have sent it:
+`netstack` on a Linux interface took none of those datagrams before (each
+counted in `Stats.BadChecksum`), so RPC over the user-space stack failed
+against a peer in another container on the same host.
+
+## Changes
+
+### Fixes
+
+- **`l2/afpacket`**: `ReadFrame` fills the UDP or TCP checksum of an
+  unfragmented IPv4 packet (behind up to two VLAN tags) whose auxiliary
+  data has `TP_STATUS_CSUMNOTREADY`; a computed zero is sent as all ones in
+  UDP (RFC 768). Other frames are returned as before.
+
+### Breaking
+
+None.
+
+---
+
 ## v0.33.1
 
 **Date:** 2026-12-09
