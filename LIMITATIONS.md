@@ -388,6 +388,15 @@ VLAN-tagged reception: the kernel strips the 802.1Q header before AF_PACKET
 delivers a frame; the backend restores the tag from the packet's auxiliary
 data (PACKET_AUXDATA).
 
+Checksum offload on reception: a frame sent with checksum offload by the
+same host, or through a virtual link such as a veth pair, reaches AF_PACKET
+with its transport checksum not computed (TP_STATUS_CSUMNOTREADY in the
+auxiliary data). The backend completes it for an unfragmented IPv4 UDP or
+TCP segment behind at most two VLAN tags (since v0.33.2); IPv6, IPv4
+fragments and frames with three or more tags are delivered as the kernel
+hands them over, so `netstack` counts such a UDP datagram in
+`Stats.BadChecksum`. The BPF and Npcap backends do not look at checksums.
+
 ## Devices
 
 - One owner AR per submodule (shared device); several ARs per device up to

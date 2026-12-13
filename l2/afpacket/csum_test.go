@@ -124,3 +124,36 @@ func TestAuxStatus(t *testing.T) {
 		t.Fatal("status from a short buffer")
 	}
 }
+
+// FuzzCompleteChecksum: any frame is safe to complete. completeChecksum
+// changes at most the two octets of one checksum field, keeps the length,
+// and a second call changes nothing more (the checksum it wrote checks).
+func FuzzCompleteChecksum(f *testing.F) {
+	udp := []byte{0xC0, 0x01, 0x88, 0x94, 0, 13, 0x12, 0x34, 'P', 'N', 'I', 'O', '!'}
+	f.Add(segment(nil, 17, append([]byte{}, udp...), 0x4000))
+	f.Add(segment([][2]byte{{0x81, 0x00}}, 17, append([]byte{}, udp...), 0))
+	f.Add(segment([][2]byte{{0x88, 0xA8}, {0x81, 0x00}}, 6, make([]byte, 24), 0))
+	f.Add(segment(nil, 17, []byte{1, 2, 3}, 0x2000))
+	f.Add(append(make([]byte, 12), 0x86, 0xDD, 0x60, 0, 0, 0))
+	f.Fuzz(func(t *testing.T, frame []byte) {
+		before := append([]byte{}, frame...)
+		completeChecksum(frame)
+		if len(frame) != len(before) {
+			t.Fatal("length changed")
+		}
+		var diff []int
+		for i := range frame {
+			if frame[i] != before[i] {
+				diff = append(diff, i)
+			}
+		}
+		if len(diff) > 2 || (len(diff) == 2 && diff[1] != diff[0]+1) {
+			t.Fatalf("changed octets %v", diff)
+		}
+		once := append([]byte{}, frame...)
+		completeChecksum(frame)
+		if !bytes.Equal(once, frame) {
+			t.Fatal("a second completion changed the frame")
+		}
+	})
+}

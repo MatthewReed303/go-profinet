@@ -8,8 +8,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
+	"syscall"
 	"testing"
 	"time"
 
@@ -275,5 +277,92 @@ func TestLinkDown(t *testing.T) {
 			t.Fatal("link not back")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// TestChecksumOffloadOnVeth: a datagram that the kernel's own UDP stack
+// sends through a veth reaches the peer's packet socket with its checksum
+// left to offload (TP_STATUS_CSUMNOTREADY, the checksum field holding only
+// the pseudo-header sum). ReadFrame completes it. scripts/l2-test.sh sets
+// up the pair: PROFINET_L2_CSUM_TX with 192.0.2.1/24 and a neighbour
+// 192.0.2.2 at the MAC of PROFINET_L2_CSUM_RX, which has no address.
+func TestChecksumOffloadOnVeth(t *testing.T) {
+	tx, rx := os.Getenv("PROFINET_L2_CSUM_TX"), os.Getenv("PROFINET_L2_CSUM_RX")
+	if tx == "" || rx == "" {
+		t.Skip("real Layer 2 test: set PROFINET_L2_CSUM_TX and PROFINET_L2_CSUM_RX (see scripts/l2-test.sh)")
+	}
+	p, err := Open(rx, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.Close() })
+	conn, err := net.DialUDP("udp4", &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1)}, &net.UDPAddr{IP: net.IPv4(192, 0, 2, 2), Port: 34964})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	// ours reports whether frame is the test's datagram; it returns the IP
+	// packet.
+	ours := func(frame []byte) ([]byte, bool) {
+		if len(frame) < 14+28 || frame[12] != 0x08 || frame[13] != 0x00 {
+			return nil, false
+		}
+		ip := frame[14:]
+		ihl := int(ip[0]&0x0F) * 4
+		if ip[9] != 17 || len(ip) < ihl+8 || ip[ihl+2] != 0x88 || ip[ihl+3] != 0x94 {
+			return nil, false
+		}
+		return ip, true
+	}
+
+	// As the kernel hands it over: flagged, and its checksum does not check.
+	if _, err := conn.Write([]byte("csum-not-ready-1")); err != nil {
+		t.Fatal(err)
+	}
+	raw, status := func() ([]byte, uint32) {
+		p.readMu.Lock()
+		defer p.readMu.Unlock()
+		_ = p.file.SetReadDeadline(time.Now().Add(3 * time.Second))
+		defer func() { _ = p.file.SetReadDeadline(p.deadline) }()
+		buf := make([]byte, 2000)
+		for {
+			n, oobn, pkttype, err := p.recv(buf)
+			if err != nil {
+				t.Fatalf("raw read: %v", err)
+			}
+			if pkttype == syscall.PACKET_OUTGOING {
+				continue
+			}
+			if ip, ok := ours(buf[:n]); ok {
+				st, _ := auxStatus(p.oob[:oobn])
+				return append([]byte(nil), ip...), st
+			}
+		}
+	}()
+	if status&tpStatusCsumNotReady == 0 {
+		t.Fatalf("the kernel did not leave the checksum to offload (tp_status %#x): the test does not reach the case", status)
+	}
+	if verifies(raw) {
+		t.Fatal("the checksum as handed over already checks: the test does not reach the case")
+	}
+
+	// Through ReadFrame: completed.
+	if _, err := conn.Write([]byte("csum-not-ready-2")); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	buf := make([]byte, 2000)
+	for {
+		n, err := p.ReadFrame(ctx, buf)
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		if ip, ok := ours(buf[:n]); ok {
+			if !verifies(ip) {
+				t.Fatalf("ReadFrame returned an incomplete checksum: % x", ip)
+			}
+			return
+		}
 	}
 }
