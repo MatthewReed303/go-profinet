@@ -358,3 +358,49 @@ func TestCMIExpiredHeldOrGone(t *testing.T) {
 	d.cmiExpired(a) // neither: it ends the AR
 	h.waitReason(t, req.AR.ARUUID, pnio.AbortCMITimeout)
 }
+
+// TestOutputStatus: ARInfo.OutputStatus is the DataStatus of the controller's
+// newest output frame: zero before the first, then RUN or STOP as the
+// controller's ProviderState says; in STOP its outputs' IOPS read bad.
+func TestOutputStatus(t *testing.T) {
+	d, p, _, req, _ := waitDataAR(t, 50)
+	info := func() ARInfo {
+		for _, a := range d.ARs() {
+			if a.UUID == req.AR.ARUUID {
+				return a
+			}
+		}
+		t.Fatal("no AR")
+		return ARInfo{}
+	}
+	if s := info().OutputStatus; s != 0 {
+		t.Fatalf("before the first frame: %v", s)
+	}
+	ctx := context.Background()
+	prov, _ := outputs(d, p, req.AR.ARUUID)
+	prov.Tick(ctx)
+	waitAR(t, d, req.AR.ARUUID, ARStateData)
+	if s := info().OutputStatus; !s.Valid() || !s.Running() {
+		t.Fatalf("RUN: %v", s)
+	}
+	prov.SetDataStatus(prov.DataStatus() &^ rt.ProviderRun)
+	deadline := time.Now().Add(2 * time.Second)
+	for info().OutputStatus.Running() {
+		if time.Now().After(deadline) {
+			t.Fatal("STOP not seen")
+		}
+		prov.Tick(ctx)
+		time.Sleep(5 * time.Millisecond)
+	}
+	if s := info().OutputStatus; !s.Valid() {
+		t.Fatalf("STOP: %v", s)
+	}
+	prov.SetDataStatus(prov.DataStatus() | rt.ProviderRun)
+	for !info().OutputStatus.Running() {
+		if time.Now().After(deadline) {
+			t.Fatal("RUN again not seen")
+		}
+		prov.Tick(ctx)
+		time.Sleep(5 * time.Millisecond)
+	}
+}
