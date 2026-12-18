@@ -17,6 +17,7 @@ import (
 	"github.com/otfabric/go-profinet/ethernet"
 	"github.com/otfabric/go-profinet/internal/hook"
 	"github.com/otfabric/go-profinet/internal/logx"
+	"github.com/otfabric/go-profinet/internal/onchange"
 	"github.com/otfabric/go-profinet/model"
 	"github.com/otfabric/go-profinet/pnio"
 	"github.com/otfabric/go-profinet/rpc"
@@ -910,6 +911,9 @@ func (d *Device) startCyclic(a *ar, in, out *pnio.IOCRBlockReq, outID uint16) {
 		// (src/common/pf_cpm_driver_sw.c, state FRUN).
 	})
 	hook.RTInline(a.consumer, func(c []byte, s rt.DataStatus) { d.storeOutputs(a, c, s) })
+	if f := d.cfg.OnOutput; f != nil {
+		a.consumer.OnUpdate(onchange.Of(f))
+	}
 	d.disp.Add(a.consumer)
 	ctx := d.ctx
 	// Once an abort is admitted the AR's tasks do nothing until its

@@ -132,6 +132,19 @@ type Config struct {
 	// abandoned and the events still queued are dropped, both counted in
 	// SecurityEvents. nil reports none.
 	Events func(Event)
+	// OnOutput is called when a cyclic frame of a controller brought
+	// output data that differs from the last it was called for (a
+	// submodule's data or IOPS, or the frame's data status), and for the
+	// first frame of each AR, after Output returns the new values. A frame
+	// whose outputs are not applied (a backup AR's) may call it too. It
+	// runs on the delivery goroutine of the AR's output consumer
+	// (rt.Consumer.OnUpdate), one call at a time, which the goroutine
+	// receiving the frames never waits for: frames that arrive while it
+	// runs are taken together, and the next call is for the newest (the
+	// others are counted as the consumer's Overrun). A call that panics is
+	// counted as the consumer's Failed. It may call any method of the
+	// Device. nil: none; the outputs are read with Output.
+	OnOutput func()
 	// IM holds the initial I&M1 to I&M4 records.
 	IM IMData
 	// RejectSupervisorAR refuses IOSAR (device access) connections.
