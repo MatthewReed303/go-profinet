@@ -231,7 +231,10 @@ type Device struct {
 	srPrimary bool
 	srAck     rt.DataStatus
 	srAckSeen bool
-	waiters   []chan struct{}
+	// appStop: the application is in STOP (SetRun(false)): the output
+	// frames say so (ProviderState STOP) and every output's IOPS is bad.
+	appStop bool
+	waiters []chan struct{}
 	// notified is the last state whose OnState callback has run (or was
 	// dropped): WaitState waits for it. seq numbers the transitions and
 	// notifiedSeq is that of notified. setMu orders the transitions and
@@ -588,6 +591,33 @@ func (d *Device) SetOutput(slot, subslot uint16, data []byte, iops uint8) error 
 	copy(o.data, data)
 	o.iops = iops
 	return nil
+}
+
+// SetRun sets the application's RUN (true, the default) or STOP. In STOP
+// the output frames carry ProviderState STOP and every output's IOPS is
+// bad, so the device applies its substitute values (as an IO controller's
+// application stop does); the data and IOPS set by SetOutput are kept and
+// sent again on RUN. It holds for the ARs that follow too.
+func (d *Device) SetRun(run bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.appStop = !run
+	if a := d.ar; a != nil && a.provider != nil {
+		a.provider.SetDataStatus(d.outputStatusLocked())
+	}
+}
+
+// outputStatusLocked is the DataStatus of the output frames: primary or
+// backup (an IOCARSR), RUN or STOP. d.mu held.
+func (d *Device) outputStatusLocked() rt.DataStatus {
+	s := rt.DefaultDataStatus
+	if d.cfg.SystemRedundancy != nil {
+		s = srDataStatus(d.srPrimary)
+	}
+	if d.appStop {
+		s &^= rt.ProviderRun
+	}
+	return s
 }
 
 // Input returns a copy of the input data of a submodule and its provider
@@ -1119,11 +1149,8 @@ func (d *Device) connect(ctx context.Context, id dcp.Identity) (*arState, error)
 	// found none meanwhile is applied here.
 	d.mu.Lock()
 	d.ar = a
-	primary := d.srPrimary
+	a.provider.SetDataStatus(d.outputStatusLocked())
 	d.mu.Unlock()
-	if cfg.SystemRedundancy != nil {
-		a.provider.SetDataStatus(srDataStatus(primary))
-	}
 	return a, nil
 }
 
@@ -1304,12 +1331,9 @@ func (d *Device) startCyclic(a *arState, mac ethernet.MAC) {
 	})
 	// Fill and Send are the library's own: Tick calls them itself.
 	hook.RTProviderInline(a.provider)
-	if cfg.SystemRedundancy != nil {
-		d.mu.Lock()
-		primary := d.srPrimary
-		d.mu.Unlock()
-		a.provider.SetDataStatus(srDataStatus(primary))
-	}
+	d.mu.Lock()
+	a.provider.SetDataStatus(d.outputStatusLocked())
+	d.mu.Unlock()
 	a.consumer = rt.NewConsumer(rt.ConsumerConfig{
 		FrameID: a.inFrameID, DataLength: a.inLayout.DataLength, Src: mac,
 		Watchdog:     time.Duration(cfg.DataHoldFactor) * cycle,
@@ -1355,6 +1379,9 @@ func (d *Device) fillOutputs(a *arState, c []byte) {
 		}
 		copy(dst, out.data)
 		c[o.IOPSOffset()] = out.iops
+		if d.appStop {
+			c[o.IOPSOffset()] = pnio.IOxSBad
+		}
 	}
 	for _, s := range a.outLayout.IOCS {
 		if a.proper[subKey{s.Slot, s.Subslot}] {

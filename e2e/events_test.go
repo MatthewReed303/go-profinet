@@ -82,3 +82,46 @@ func TestInputOutputEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestApplicationStop: Device.SetRun(false) puts the controller's output
+// frames in STOP (ProviderState) with every output's IOPS bad, as an
+// application stop does, also for an AR made while it holds; SetRun(true)
+// sends the outputs as they were set again.
+func TestApplicationStop(t *testing.T) {
+	e := newEnv(t, 1)
+	dev, _ := e.device("dut", "192.168.0.10", testModel(), nil)
+	ctrl, _ := e.controller("192.168.0.1")
+	cd, err := ctrl.AddDevice(controller.DeviceConfig{StationName: "dut", Model: testModel()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, cd, controller.StateRunning, 10*time.Second)
+	if err := cd.SetOutput(2, 1, []byte{1, 2, 3, 4}, pnio.IOxSGood); err != nil {
+		t.Fatal(err)
+	}
+	seen := func(what string, ok func(run bool, data []byte, iops uint8) bool) {
+		t.Helper()
+		for end := time.Now().Add(3 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			ars := dev.ARs()
+			data, iops, _ := dev.Output(2, 1)
+			if len(ars) == 1 && ok(ars[0].OutputStatus.Running(), data, iops) {
+				return
+			}
+			if time.Now().After(end) {
+				t.Fatalf("%s: ARs %+v, output %x iops %#x", what, ars, data, iops)
+			}
+		}
+	}
+	seen("RUN", func(run bool, data []byte, iops uint8) bool {
+		return run && iops == pnio.IOxSGood && bytes.Equal(data, []byte{1, 2, 3, 4})
+	})
+	cd.SetRun(false)
+	seen("STOP", func(run bool, _ []byte, iops uint8) bool { return !run && iops == pnio.IOxSBad })
+	cd.SetRun(true)
+	seen("RUN again", func(run bool, data []byte, iops uint8) bool {
+		return run && iops == pnio.IOxSGood && bytes.Equal(data, []byte{1, 2, 3, 4})
+	})
+	if err := cd.Close(); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -70,11 +70,10 @@ func (d *Device) SetPrimary(primary bool) error {
 		return fmt.Errorf("controller: %s: %w: not an IOCARSR", d.cfg.StationName, profinet.ErrInvalidState)
 	}
 	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.srPrimary = primary
-	a := d.ar
-	d.mu.Unlock()
-	if a != nil && a.provider != nil {
-		a.provider.SetDataStatus(srDataStatus(primary))
+	if a := d.ar; a != nil && a.provider != nil {
+		a.provider.SetDataStatus(d.outputStatusLocked())
 	}
 	return nil
 }
