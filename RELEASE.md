@@ -28,7 +28,7 @@ section ending with a `---` line and no `---` line inside a section.
 
 ## v0.35.0
 
-**Date:** 2026-12-21
+**Date:** 2026-12-31
 **Previous release:** v0.34.2
 
 ## Summary
@@ -39,7 +39,12 @@ The controller's RUN or STOP at the device: `ARInfo.OutputStatus`.
 
 ### Added
 
-- **`device.ARInfo.OutputStatus`**: the DataStatus (`rt.DataStatus`) of the newest qualifying output frame of the controller, zero before the first and for an IOSAR. Its ProviderState (`Running`) is the controller's RUN or STOP, its StationProblemIndicator (`StationProblem`) a problem the controller reports: an application learns of a controller in STOP even without output submodules. New field only (`TestOutputStatus`).
+- **`device.ARInfo.OutputStatus`**: the DataStatus (`rt.DataStatus`) of the
+  newest qualifying output frame of the controller, zero before the first
+  and for an IOSAR. Its ProviderState (`Running`) is the controller's RUN or
+  STOP, its StationProblemIndicator (`StationProblem`) a problem the
+  controller reports: an application learns of a controller in STOP even
+  without output submodules. Contributed by @MatthewReed303 (#166).
 
 ---
 

@@ -96,6 +96,11 @@ dev.SetInput(1, 1, data, pnio.IOxSGood)
 out, iops, ok := dev.Output(2, 1)
 ```
 
+A device learns whether its controller runs from the DataStatus of the
+output frames, also when it has no output submodule: `ARInfo.OutputStatus`
+of `Device.ARs()` (zero before the first frame). While it says STOP,
+`Output` reports every IOPS as bad.
+
 Outputs not set are sent as zeros with IOPS bad, which tells the device to
 keep them in their safe state. Data is copied in and out; the cyclic
 goroutines never call the application.
