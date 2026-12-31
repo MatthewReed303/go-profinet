@@ -3,6 +3,7 @@
 package device
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net"
@@ -17,7 +18,6 @@ import (
 	"github.com/otfabric/go-profinet/ethernet"
 	"github.com/otfabric/go-profinet/internal/hook"
 	"github.com/otfabric/go-profinet/internal/logx"
-	"github.com/otfabric/go-profinet/internal/onchange"
 	"github.com/otfabric/go-profinet/model"
 	"github.com/otfabric/go-profinet/pnio"
 	"github.com/otfabric/go-profinet/rpc"
@@ -60,6 +60,11 @@ type ar struct {
 	provTask, wdTask    *rt.Task
 	cycle               time.Duration
 	outTiming           outTiming
+	// outSeen is set by the first output frame, outStatus the DataStatus
+	// of the newest (OnOutput). Only storeOutputs uses them, which the
+	// consumer calls one frame at a time.
+	outSeen   bool
+	outStatus rt.DataStatus
 
 	alarmHigh, alarmLow *alarm.Endpoint
 	alarmRef            uint16
@@ -910,10 +915,11 @@ func (d *Device) startCyclic(a *ar, in, out *pnio.IOCRBlockReq, outID uint16) {
 		// does not check it before its first frame either
 		// (src/common/pf_cpm_driver_sw.c, state FRUN).
 	})
-	hook.RTInline(a.consumer, func(c []byte, s rt.DataStatus) { d.storeOutputs(a, c, s) })
-	if f := d.cfg.OnOutput; f != nil {
-		a.consumer.OnUpdate(onchange.Of(f))
-	}
+	hook.RTInline(a.consumer, func(c []byte, s rt.DataStatus) {
+		if d.storeOutputs(a, c, s) {
+			d.outs.Post(d.cfg.OnOutput)
+		}
+	})
 	d.disp.Add(a.consumer)
 	ctx := d.ctx
 	// Once an abort is admitted the AR's tasks do nothing until its
@@ -957,22 +963,26 @@ func (d *Device) fillInputs(a *ar, c []byte) {
 }
 
 // storeOutputs copies the output C_SDU into the output images, on the
-// dispatcher goroutine.
-func (d *Device) storeOutputs(a *ar, c []byte, s rt.DataStatus) {
+// dispatcher goroutine. It reports whether OnOutput is due: the frame is
+// the AR's first, its DataStatus is another than the last frame's, or it
+// changed the data or the IOPS of a submodule.
+func (d *Device) storeOutputs(a *ar, c []byte, s rt.DataStatus) (changed bool) {
 	if a.ended.Load() {
-		return
+		return false
 	}
+	changed = !a.outSeen || s != a.outStatus
+	a.outSeen, a.outStatus = true, s
 	// The consumer delivers qualifying frames only (valid or backup); the
 	// first makes the AR ready for Data, as the CPM leaves FRUN on it.
 	if a.outReady.CompareAndSwap(false, true) {
 		d.wg.Go(func() { d.toData(a, ARStateWaitData) })
 	}
 	if !s.Valid() {
-		return
+		return changed
 	}
 	// Of an AR set, the primary's outputs alone are applied.
 	if a.sr != nil && !d.srOutput(a, s) {
-		return
+		return changed
 	}
 	d.imgMu.Lock()
 	for _, o := range a.outLayout.Objects {
@@ -981,11 +991,13 @@ func (d *Device) storeOutputs(a *ar, c []byte, s rt.DataStatus) {
 		if out == nil || !owns(d.owner[k], a) || len(out.data) != int(o.Length) {
 			continue
 		}
-		copy(out.data, c[o.Offset:o.Offset+o.Length])
-		out.iops = c[o.IOPSOffset()]
+		data, iops := c[o.Offset:o.Offset+o.Length], c[o.IOPSOffset()]
 		if !s.Running() {
-			out.iops = pnio.IOxSBad
+			iops = pnio.IOxSBad
 		}
+		changed = changed || iops != out.iops || !bytes.Equal(data, out.data)
+		copy(out.data, data)
+		out.iops = iops
 	}
 	d.imgMu.Unlock()
 	a.mu.Lock()
@@ -993,6 +1005,7 @@ func (d *Device) storeOutputs(a *ar, c []byte, s rt.DataStatus) {
 		a.iocs[key{st.Slot, st.Subslot}] = c[st.Offset]
 	}
 	a.mu.Unlock()
+	return changed
 }
 
 // watchIdle releases an IOSAR without traffic for its activity timeout.

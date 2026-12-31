@@ -193,6 +193,10 @@ func (d *Device) teardown(a *ar) {
 	// its submodules free.
 	if a.typ != pnio.ARTypeIOSAR {
 		d.releaseOwnership(a)
+		if a.consumer != nil {
+			// Its outputs' IOPS are bad from here on.
+			d.outs.Post(d.cfg.OnOutput)
+		}
 	}
 	// The AR leaves d.ars and its AR set together: an AR gone from ARs is
 	// gone from SystemRedundancy. A new AR with the same ARUUID keeps its

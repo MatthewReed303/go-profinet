@@ -78,7 +78,7 @@ type Config struct {
 	Allowed *Allowlist
 	// CloseTimeout bounds how long Device.Close and Close wait for
 	// application code: the OnState and OnAlarm calls still queued for a
-	// device. Close then stops waiting for them: the call in progress is
+	// device and its OnInput call. Close then stops waiting for them: the call in progress is
 	// abandoned, the rest dropped, both counted in Device.Stats, and the
 	// device makes no further call to them. Device.Close and Close
 	// return within CloseTimeout plus one second. Zero means 5 s.
@@ -342,7 +342,7 @@ func (c *Controller) Callbacks() profinet.CallbackStats {
 // Logger take the observations, refusals and log entries still queued
 // until the end time; the Metrics and the refusals are closed together,
 // so that one blocked does not take the other's time. It may
-// be called from OnState or OnAlarm.
+// be called from OnState, OnAlarm or OnInput.
 func (c *Controller) Close() error {
 	start := time.Now()
 	appEnd := start.Add(c.cfg.CloseTimeout)
@@ -361,8 +361,8 @@ func (c *Controller) Close() error {
 	var wg sync.WaitGroup
 	var self *Device
 	for _, d := range devs {
-		if d.notes.Delivering() {
-			// Called from its OnState or OnAlarm: closed on this
+		if d.notes.Delivering() || d.ins.Delivering() {
+			// Called from its OnState, OnAlarm or OnInput: closed on this
 			// goroutine, so that it does not wait for itself.
 			self = d
 			continue

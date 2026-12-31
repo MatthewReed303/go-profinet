@@ -182,6 +182,9 @@ type Stats struct {
 	// those it stopped waiting for (abandoned): when the AR they ran for
 	// was aborted or when the device closed.
 	Callbacks profinet.CallbackStats
+	// OnOutput counts the calls of Config.OnOutput: Dropped are the ones
+	// merged into a call that had not started yet, which saw their values.
+	OnOutput profinet.ObservationStats
 	// Busy counts the RPC requests refused at once because every
 	// reservation for application code was taken. When the application
 	// configured a Handler, Authorize or Store, at most 6
@@ -211,6 +214,7 @@ func (d *Device) Stats() Stats {
 	s := Stats{Callbacks: d.exec.Stats(), Busy: d.busy.Load()}
 	s.Callbacks.Observations = d.obs.Stats()
 	s.Callbacks.SecurityEvents = d.sec.Stats()
+	s.OnOutput = d.outs.Stats()
 	d.storeMu.Lock()
 	s.Store = d.storeStats
 	s.Store.Uncertain = d.storeFenced

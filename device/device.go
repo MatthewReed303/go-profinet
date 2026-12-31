@@ -132,18 +132,25 @@ type Config struct {
 	// abandoned and the events still queued are dropped, both counted in
 	// SecurityEvents. nil reports none.
 	Events func(Event)
-	// OnOutput is called when a cyclic frame of a controller brought
-	// output data that differs from the last it was called for (a
-	// submodule's data or IOPS, or the frame's data status), and for the
-	// first frame of each AR, after Output returns the new values. A frame
-	// whose outputs are not applied (a backup AR's) may call it too. It
-	// runs on the delivery goroutine of the AR's output consumer
-	// (rt.Consumer.OnUpdate), one call at a time, which the goroutine
-	// receiving the frames never waits for: frames that arrive while it
-	// runs are taken together, and the next call is for the newest (the
-	// others are counted as the consumer's Overrun). A call that panics is
-	// counted as the consumer's Failed. It may call any method of the
-	// Device. nil: none; the outputs are read with Output.
+	// OnOutput is called when what Output returns may have changed: when a
+	// cyclic frame of a controller brought other output data or another
+	// IOPS than the submodule had, or another DataStatus than the AR's
+	// frame before it; for the first frame of each AR; and when an AR
+	// ended, which makes the IOPS of its outputs bad. Output returns the
+	// new values by then. It tells that something changed, not what.
+	//
+	// It runs on a goroutine of the device that delivers nothing else, one
+	// call at a time over all ARs, and no protocol goroutine waits for it:
+	// changes that arrive while a call runs are taken together in one more
+	// call, for the newest values, and the calls merged that way are
+	// counted (Stats().OnOutput.Dropped). It has no deadline. While it
+	// blocks no further call is made, however many ARs come and go; cyclic
+	// data, Output and the ARs go on. One that panics or ends its goroutine
+	// (runtime.Goexit) is counted (Failed) and logged. It may call any
+	// method of the Device, Close included, which then does not wait for
+	// it; otherwise Close waits for it at most CloseTimeout and a second,
+	// abandons a call still running (Abandoned) and makes none afterwards.
+	// nil: none; the outputs are read with Output.
 	OnOutput func()
 	// IM holds the initial I&M1 to I&M4 records.
 	IM IMData
@@ -283,6 +290,9 @@ type Device struct {
 	// obs delivers the ordinary observations (Metrics, StateChanged) on
 	// a goroutine of its own; nil when the application configured none.
 	obs *guard.Queue[func()]
+	// outs delivers Config.OnOutput: its one place holds the call that is
+	// due, which sees the newest outputs; nil without OnOutput.
+	outs *guard.Queue[func()]
 	// sec delivers Config.Events on another goroutine, so that the
 	// ordinary observations neither fill nor hold it up; nil without
 	// Events.
@@ -546,12 +556,15 @@ func New(cfg Config) (*Device, error) {
 	// through a bounded queue: no device goroutine waits for them. The
 	// security events have a queue and a goroutine of their own, which
 	// the ordinary observations cannot fill or block (OBS-R03).
-	var obs, sec *guard.Queue[func()]
+	var obs, sec, outs *guard.Queue[func()]
 	if cfg.Handler != nil || cfg.Metrics != nil {
 		obs = guard.NewFuncQueue(0, func(err error) { log.Warnf("device: observation: %v", err) })
 	}
 	if cfg.Events != nil {
 		sec = guard.NewFuncQueue(0, func(err error) { log.Warnf("device: Events: %v", err) })
+	}
+	if cfg.OnOutput != nil {
+		outs = guard.NewFuncQueue(1, func(err error) { log.Warnf("device: OnOutput: %v", err) })
 	}
 	var met profinet.Metrics = profinet.NopMetrics{}
 	if cfg.Metrics != nil {
@@ -568,6 +581,7 @@ func New(cfg Config) (*Device, error) {
 		lane:       lane,
 		obs:        obs,
 		sec:        sec,
+		outs:       outs,
 		met:        met,
 		model:      cfg.Model,
 		apis:       cfg.Model.APIs(),
@@ -757,7 +771,7 @@ func (d *Device) startHello() {
 // from a goroutine one started. It does not wait for the callback it is
 // called from: called from a Handler method, a decision or a Store call
 // it does not wait for that call to return, and called from an
-// observation (StateChanged, Events, Metrics) it does not wait for the
+// observation (StateChanged, Events, Metrics, OnOutput) it does not wait for the
 // observations queued behind it on that callback's queue, which are
 // dropped and counted. A
 // callback that waits for a goroutine of its own that calls Close holds
@@ -803,10 +817,10 @@ func (d *Device) Close() error {
 		inTime = guard.Until(d.exec.Quiet(), appEnd)
 	}
 	if inTime {
-		// Both queues deliver meanwhile, each on its own goroutine. From
+		// The queues deliver meanwhile, each on its own goroutine. From
 		// an observation nothing more is delivered on its queue before
 		// it returns.
-		for _, q := range []*guard.Queue[func()]{d.sec, d.obs} {
+		for _, q := range []*guard.Queue[func()]{d.sec, d.obs, d.outs} {
 			if !q.Delivering() {
 				guard.Until(q.Drained(), appEnd)
 			}
@@ -868,7 +882,7 @@ func (d *Device) closeLane(end time.Time) {
 		end = e
 	}
 	// Together: a blocked Metrics does not take the time of Events.
-	guard.CloseAll(time.Until(end), d.sec, d.obs)
+	guard.CloseAll(time.Until(end), d.sec, d.obs, d.outs)
 	if d.lane != nil {
 		d.lane.Close(time.Until(end))
 	}
