@@ -11,6 +11,7 @@ import (
 	"github.com/otfabric/go-profinet/ethernet"
 	"github.com/otfabric/go-profinet/pnio"
 	"github.com/otfabric/go-profinet/rpc"
+	"github.com/otfabric/go-profinet/rt"
 )
 
 // RecordRequest identifies the record of a Read or Write.
@@ -256,6 +257,13 @@ type ARInfo struct {
 	// CloseReason is set once the AR is closed: the abort reason, or 0
 	// after a release.
 	CloseReason pnio.AbortReason
+	// OutputStatus is the DataStatus of the newest qualifying output frame
+	// of the controller: its ProviderState (Running) is the controller's
+	// RUN or STOP, its StationProblemIndicator (StationProblem) a problem
+	// the controller reports. It is zero before the first frame and for an
+	// IOSAR, which is no STOP: check Valid (or that it is not zero) before
+	// Running. In the ARInfo of an AR that ended it is the last one.
+	OutputStatus rt.DataStatus
 	// RejectDCPSet is RejectDCPsetRequests of the Connect's ARProperties
 	// (pnio.ARPropRejectDCPSet, a PROFINET Security Class 1 capability): from
 	// the Connect until the AR ends, the device refuses every DCP Set

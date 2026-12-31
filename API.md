@@ -76,7 +76,7 @@ v1.0.0 the API may change between minor versions; changes are listed in
 | `Authorizer`, `Request` (`Op`, `Source`, `AR`, `Replaces`, `Submodules`, `Record`, `Implicit`, `Data`), `Operation` (`OpConnect`, `OpRead`, `OpWrite`, `OpPrmBegin`, `OpPrmEnd`), `SubmoduleRef`, `ErrLateDecision`, `ErrDecisionFailed` | the decision point of `Config.Authorize` |
 | `Event`, `EventKind` (`EventDecided`, `EventConnectRefused`) | the facts of `Config.Events` |
 | `(*Device).Stats() Stats` (`DCP`, `RPC`, `UnknownFrames`, `ARs []ARStats`, `Callbacks`), `AbortAR(uuid)`, `AbortARDone(uuid) (<-chan struct{}, error)` | the device's counters; request an AR's abort (ends a grant at once; the release follows, and the channel closes when it is complete) |
-| `(*Device).ARs() []ARInfo` (ID, UUID, type, state, controller, FrameIDs, input cycle, the output IOCR's SendClockFactor, ReductionRatio, WatchdogFactor and DataHoldFactor, close reason), `StationName()`, `IP()`, `DHCP()`, `ObjectUUID()`, `RPCAddr()`, `StoreError()`, `Close()` | |
+| `(*Device).ARs() []ARInfo` (ID, UUID, type, state, controller, FrameIDs, input cycle, the output IOCR's SendClockFactor, ReductionRatio, WatchdogFactor and DataHoldFactor, close reason, and `OutputStatus`: the DataStatus of the controller's newest output frame, its RUN or STOP), `StationName()`, `IP()`, `DHCP()`, `ObjectUUID()`, `RPCAddr()`, `StoreError()`, `Close()` | |
 | `Handler`, `NopHandler` | what the application decides: user records (`ReadRecord`, `WriteRecord`), `PrmEnd`, `StateChanged`, `AlarmAck`, `Signal`, `ResetToFactory`, `NameChanged`, `IPChanged` |
 | `RecordError(code1, code2) error` | a PNIORW error for a Handler to return |
 | `ARState`, `CanTransition`, `RecordRequest`, `IMData`, `Alarm` | |

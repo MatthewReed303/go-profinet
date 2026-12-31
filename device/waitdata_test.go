@@ -358,3 +358,70 @@ func TestCMIExpiredHeldOrGone(t *testing.T) {
 	d.cmiExpired(a) // neither: it ends the AR
 	h.waitReason(t, req.AR.ARUUID, pnio.AbortCMITimeout)
 }
+
+// outputAR establishes an AR whose controller sends no output frame by
+// itself and returns the provider of its output frames. Its data hold time
+// is longer than any pause of a test on a slow machine.
+func outputAR(t *testing.T, d *Device, p *peer) (*pnio.ConnectRequest, *rt.Provider, *ar) {
+	t.Helper()
+	p.noOutputs.Store(true)
+	req := p.ioCAR()
+	for i := range req.IOCRs {
+		req.IOCRs[i].ReductionRatio, req.IOCRs[i].DataHoldFactor = 512, 0x1E00
+	}
+	if _, err := p.connect(req); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.prmEnd(req); err != nil {
+		t.Fatal(err)
+	}
+	waitAR(t, d, req.AR.ARUUID, ARStateWaitData)
+	prov, a := outputs(d, p, req.AR.ARUUID)
+	return req, prov, a
+}
+
+// TestOutputStatus: ARInfo.OutputStatus is the DataStatus of the
+// controller's newest output frame: zero before the first, then RUN or
+// STOP as the controller's ProviderState says, and the
+// StationProblemIndicator; in STOP the outputs' IOPS read bad, also when
+// the frame says good.
+func TestOutputStatus(t *testing.T) {
+	n := newNet(t)
+	d, _ := n.device(newRecHandler())
+	req, prov, a := outputAR(t, d, n.peer(d, "192.168.0.2", true))
+	info := func() ARInfo {
+		t.Helper()
+		for _, a := range d.ARs() {
+			if a.UUID == req.AR.ARUUID {
+				return a
+			}
+		}
+		t.Fatal("no AR")
+		return ARInfo{}
+	}
+	if s := info().OutputStatus; s != 0 {
+		t.Fatalf("before the first frame: %v", s)
+	}
+	prov.Update(func(c []byte) {
+		for _, o := range a.outLayout.Objects {
+			c[o.IOPSOffset()] = pnio.IOxSGood
+		}
+	})
+	for _, tc := range []struct {
+		what string
+		s    rt.DataStatus
+		iops uint8
+	}{
+		{"RUN", rt.DefaultDataStatus, pnio.IOxSGood},
+		{"STOP", rt.DefaultDataStatus &^ rt.ProviderRun, pnio.IOxSBad},
+		{"RUN again", rt.DefaultDataStatus, pnio.IOxSGood},
+		{"station problem", rt.DefaultDataStatus &^ rt.StationOK, pnio.IOxSGood},
+	} {
+		prov.SetDataStatus(tc.s)
+		eventually(t, failSafe, tc.what, func() bool {
+			prov.Tick(context.Background())
+			_, iops, _ := d.Output(2, 1)
+			return info().OutputStatus == tc.s && iops == tc.iops
+		})
+	}
+}
