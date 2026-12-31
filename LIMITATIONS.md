@@ -509,7 +509,8 @@ on a queue of its own: a device's DCP callbacks end at the Set's deadline
 controller's `OnState` and `OnAlarm`, a device's `StateChanged` and
 `Metrics`, and the security events (`Events`, a controller's `Refused`,
 `dcp.Policy.Audit`) are delivered by queues of 256 entries, which drop
-and count what does not fit. An `rpc.Handler` of a standalone
+and count what does not fit. `OnInput` and `OnOutput` have a queue of one:
+they report the newest values, not each one. An `rpc.Handler` of a standalone
 `rpc.Server` holds its worker until it returns; `Server.Close` waits for
 it at most one second.
 

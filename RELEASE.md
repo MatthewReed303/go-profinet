@@ -28,7 +28,7 @@ section ending with a `---` line and no `---` line inside a section.
 
 ## v0.35.0
 
-**Date:** 2026-12-21
+**Date:** 2026-12-31
 **Previous release:** v0.34.2
 
 ## Summary
@@ -39,7 +39,21 @@ Cyclic data as it arrives: `OnInput` and `OnOutput`.
 
 ### Added
 
-- **`controller.DeviceConfig.OnInput` and `device.Config.OnOutput`**: called when a cyclic frame brings data that differs from the last call's (a submodule's data or IOPS, the IOCS, or the frame's DataStatus), and for the first frame of each AR, after `Input`/`ConsumerStatus` (controller) or `Output` (device) return the new values. They run on the delivery goroutine of the AR's consumer (`rt.Consumer.OnUpdate`), one call at a time, which the goroutine receiving frames never waits for; frames that arrive during a call are taken together and counted as the consumer's Overrun, a call that panics as its Failed. An application takes cyclic data as it arrives instead of polling. New fields only (`TestInputOutputEvents`).
+- **`controller.DeviceConfig.OnInput` and `device.Config.OnOutput`**: called
+  when a cyclic frame brought other data, another IOPS or IOCS, or another
+  DataStatus, for the first frame of each AR, and when an AR ended (its IOPS
+  are then bad), with `Input`, `ConsumerStatus` or `Output` returning the new
+  values. They run on a goroutine of their own, one call at a time over all
+  ARs and reconnects, which no protocol goroutine waits for; changes during
+  a call are merged into one more call. `controller.DeviceStats.OnInput` and
+  `device.Stats.OnOutput` count them. An application takes cyclic data as it
+  arrives instead of polling. Contributed by @MatthewReed303 (#165).
+
+### Fixed
+
+- `controller.Controller.AddDevice` left a delivery goroutine behind when it
+  refused a device with `OnState` or `OnAlarm` (a station name added twice, a
+  closed controller).
 
 ---
 

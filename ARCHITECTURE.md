@@ -80,7 +80,9 @@ for that callback.
 
 Since v0.30.0, observations (`Metrics`, `device.Config.Events`,
 `Handler.StateChanged`, `dcp.Policy.Audit`, the Loggers) and notifications
-(`controller.DeviceConfig.OnState` and `OnAlarm`, `lldp` and `mrp`
+(`controller.DeviceConfig.OnState` and `OnAlarm`, its `OnInput` and
+`device.Config.OnOutput` (a queue of one: the call due sees the newest
+values), `lldp` and `mrp`
 `OnChange`, `rt.Consumer.OnUpdate`, `alarm` `OnData` and `OnErr`) are
 delivered on a goroutine of their own through a bounded queue, dropped and
 counted when it is full, recovered and counted when they panic. The
