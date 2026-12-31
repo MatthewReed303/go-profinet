@@ -39,7 +39,14 @@ The controller's application RUN or STOP: `controller.Device.SetRun`. The contro
 
 ### Added
 
-- **`controller.Device.SetRun(run)`**: the application's RUN (the default) or STOP. In STOP the output frames carry ProviderState STOP and every output's IOPS is bad, so the device applies its substitute values, as an IO controller's application stop does; the data and IOPS set by `SetOutput` are kept and sent again on RUN. It holds for the ARs made while it is set (`TestApplicationStop`, which reads it at the device through `ARInfo.OutputStatus`).
+- **`controller.Device.SetRun(run)`**: the application's RUN (the default)
+  or STOP. In STOP the output frames go on with ProviderState STOP and every
+  output's IOPS bad, so the device no longer uses them as valid (it applies
+  its substitute values, where it has them) and the AR stays. The data and
+  IOPS of `SetOutput`, set before or during STOP, are sent on RUN. It holds
+  for the ARs made while it is set, and together with `SetPrimary` of an
+  IOCARSR. Sources and what was not read are in LIMITATIONS.md. Contributed
+  by @MatthewReed303 (#167).
 - **`device.ARInfo.OutputStatus`**: the DataStatus (`rt.DataStatus`) of the
   newest qualifying output frame of the controller, zero before the first
   and for an IOSAR. Its ProviderState (`Running`) is the controller's RUN or

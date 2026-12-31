@@ -96,6 +96,12 @@ dev.SetInput(1, 1, data, pnio.IOxSGood)
 out, iops, ok := dev.Output(2, 1)
 ```
 
+When the controller's application stops, `d.SetRun(false)` tells the
+device: the output frames go on with ProviderState STOP and the IOPS of
+every output bad, so the AR stays and the device sets its outputs to
+whatever it does without valid data (its substitute values, where it has
+them). `SetOutput` still takes values, which are sent with `SetRun(true)`.
+
 A device learns whether its controller runs from the DataStatus of the
 output frames, also when it has no output submodule: `ARInfo.OutputStatus`
 of `Device.ARs()` (zero before the first frame). While it says STOP,
