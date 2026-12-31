@@ -229,7 +229,7 @@ type DeviceStats struct {
 	// dropped (a gap), failed and abandoned at Close.
 	Notifications profinet.ObservationStats
 	// OnInput counts the OnInput calls: Dropped are the ones merged into a
-	// call that had not started yet, which saw their values.
+	// call that had not started yet, which saw their values, or not made because of Close.
 	OnInput profinet.ObservationStats
 }
 
@@ -319,9 +319,10 @@ type arState struct {
 	provTask   *rt.Task
 	wdTask     *rt.Task
 	// inSeen is set by the first input frame, inStatus the DataStatus of
-	// the newest (OnInput). Only storeInputs uses them, which the consumer
-	// calls one frame at a time.
+	// the newest (OnInput); ended is set by teardown: a frame that was
+	// being handled then changes nothing any more. Guarded by Device.mu.
 	inSeen    bool
+	ended     bool
 	inStatus  rt.DataStatus
 	alarmHigh *alarm.Endpoint
 	alarmLow  *alarm.Endpoint
@@ -1431,20 +1432,23 @@ func (d *Device) fillOutputs(a *arState, c []byte) {
 // storeInputs copies the input C_SDU into the input image, on the
 // dispatcher goroutine. It reports whether OnInput is due: the frame is
 // the AR's first, its DataStatus is another than the last frame's, or it
-// changed the data, the IOPS or the IOCS of a submodule.
+// changed the data, the IOPS or the IOCS of a submodule. A frame still
+// being handled when the AR ended (teardown) is dropped: it would make the
+// inputs' IOPS good again.
 func (d *Device) storeInputs(a *arState, c []byte, s rt.DataStatus) (changed bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if a.ended {
+		return false
+	}
 	changed = !a.inSeen || s != a.inStatus
 	a.inSeen, a.inStatus = true, s
 	if d.cfg.SystemRedundancy != nil {
-		d.mu.Lock()
 		d.srAck, d.srAckSeen = s&(rt.RedundancyMask|rt.Redundancy), true
-		d.mu.Unlock()
 	}
 	if !s.Valid() {
 		return changed
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	for _, o := range a.inLayout.Objects {
 		k := subKey{o.Slot, o.Subslot}
 		in := d.inputs[k]
@@ -1764,8 +1768,8 @@ func (d *Device) teardown(a *arState) {
 	// No alarm arrives any more; the handovers end with the AR (a.dead).
 	a.handover.Wait()
 	d.c.unregisterAR(a.uuid)
-	// The statistics before d.mu: a frame still being handled holds the
-	// consumer's lock and waits for d.mu (storeInputs).
+	// The statistics before d.mu, under their own locks. A frame may still
+	// be handled: Remove does not wait for it (a.ended).
 	var last DeviceStats
 	if a.provider != nil {
 		last.Provider, last.Consumer, last.Cycle = a.provider.Stats(), a.consumer.Stats(), a.provTask.Stats()
@@ -1777,6 +1781,7 @@ func (d *Device) teardown(a *arState) {
 	if d.ar == a {
 		d.ar = nil
 	}
+	a.ended = true
 	for _, in := range d.inputs {
 		in.iops = pnio.IOxSBad
 	}

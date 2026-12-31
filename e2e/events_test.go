@@ -39,7 +39,7 @@ func TestInputOutputEvents(t *testing.T) {
 	var inCalls atomic.Int64
 	ctrl, _ := e.controller("192.168.0.1")
 	var cd *controller.Device
-	cd, err := ctrl.AddDevice(controller.DeviceConfig{StationName: "dut", Model: testModel(), OnInput: func() {
+	cd, err := ctrl.AddDevice(controller.DeviceConfig{StationName: "dut", Model: testModel(), DataHoldFactor: 1000, WatchdogFactor: 1000, OnInput: func() {
 		<-ready
 		inCalls.Add(1)
 		in, _, _ := cd.Input(1, 1)

@@ -39,8 +39,8 @@ Cyclic data as it arrives: `OnInput` and `OnOutput`.
 ### Added
 
 - **`controller.DeviceConfig.OnInput` and `device.Config.OnOutput`**: called
-  when a cyclic frame brought other data, another IOPS or IOCS, or another
-  DataStatus, for the first frame of each AR, and when an AR ended (its IOPS
+  when a cyclic frame brought other data, another IOPS, another IOCS
+  (`OnInput` only) or another DataStatus, for the first frame of each AR, and when an AR ended (its IOPS
   are then bad), with `Input`, `ConsumerStatus` or `Output` returning the new
   values. They run on a goroutine of their own, one call at a time over all
   ARs and reconnects, which no protocol goroutine waits for; changes during
@@ -53,6 +53,9 @@ Cyclic data as it arrives: `OnInput` and `OnOutput`.
 - `controller.Controller.AddDevice` left a delivery goroutine behind when it
   refused a device with `OnState` or `OnAlarm` (a station name added twice, a
   closed controller).
+- An input frame that was being handled while the controller's AR ended could
+  make the inputs' IOPS good again after it: `Device.Input` then reported old
+  data as good until the next AR.
 
 ---
 

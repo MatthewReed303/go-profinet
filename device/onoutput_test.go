@@ -20,27 +20,6 @@ import (
 // appHoldOnOutput is an OnOutput that does not return before gate closes.
 func appHoldOnOutput(gate <-chan struct{}) { <-gate }
 
-// outputAR establishes an AR whose controller sends no output frame by
-// itself and returns the provider of its output frames.
-func outputAR(t *testing.T, d *Device, p *peer) (*pnio.ConnectRequest, *rt.Provider, *ar) {
-	t.Helper()
-	p.noOutputs.Store(true)
-	req := p.ioCAR()
-	for i := range req.IOCRs {
-		// Longer than any pause of the test: the AR ends when it says so.
-		req.IOCRs[i].ReductionRatio, req.IOCRs[i].DataHoldFactor = 512, 0x1E00
-	}
-	if _, err := p.connect(req); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.prmEnd(req); err != nil {
-		t.Fatal(err)
-	}
-	waitAR(t, d, req.AR.ARUUID, ARStateWaitData)
-	prov, a := outputs(d, p, req.AR.ARUUID)
-	return req, prov, a
-}
-
 // handled sends n output frames and waits until the device handled them:
 // it counts a frame before it handles it, so one more is sent.
 func handled(t *testing.T, prov *rt.Provider, a *ar, n int) {
@@ -109,6 +88,16 @@ func TestOnOutput(t *testing.T) {
 	handled(t, prov, a, 3)
 	if got := total(); got != 1 {
 		t.Fatalf("%d calls after frames with the same outputs, want 1", got)
+	}
+
+	prov.Update(func(c []byte) {
+		for _, st := range a.outLayout.IOCS {
+			c[st.Offset] ^= pnio.IOxSGood
+		}
+	})
+	handled(t, prov, a, 1)
+	if got := total(); got != 1 {
+		t.Fatalf("%d calls after a frame with other IOCS alone, want 1", got)
 	}
 
 	setOutput(a, prov, two, pnio.IOxSGood)

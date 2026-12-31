@@ -33,7 +33,7 @@ func TestOnInput(t *testing.T) {
 	calls := make(chan seen, 256)
 	ready := make(chan struct{})
 	var cd *Device
-	cd, err := c.AddDevice(DeviceConfig{StationName: "dut", Model: testModel(), OnInput: func() {
+	cd, err := c.AddDevice(DeviceConfig{StationName: "dut", Model: testModel(), DataHoldFactor: 1000, WatchdogFactor: 1000, OnInput: func() {
 		<-ready
 		b, iops, _ := cd.Input(1, 1)
 		calls <- seen{b, iops}
@@ -121,6 +121,38 @@ func TestStoreInputsChanged(t *testing.T) {
 	}
 	if b, iops, _ := d.Input(1, 1); !bytes.Equal(b, []byte{0, 1}) || iops != pnio.IOxSGood {
 		t.Fatalf("input % x %#x", b, iops)
+	}
+}
+
+// TestInputFrameAfterTeardown: a frame that was being handled when the AR
+// ended does not make the inputs' IOPS good again, nor OnInput due.
+func TestInputFrameAfterTeardown(t *testing.T) {
+	n := newNet(t)
+	c, _ := n.controller()
+	n.device(devIP)
+	cd, err := c.AddDevice(DeviceConfig{StationName: "dut", Model: testModel()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, cd, StateRunning, rowsBound)
+	cd.mu.Lock()
+	a := cd.ar
+	cd.mu.Unlock()
+	if a == nil {
+		t.Fatal("no AR")
+	}
+	frame, status, ok := a.consumer.CopyData(nil)
+	if !ok {
+		t.Fatal("no input frame")
+	}
+	if err := cd.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if cd.storeInputs(a, frame, status^rt.StationOK) {
+		t.Fatal("a frame of an ended AR makes OnInput due")
+	}
+	if _, iops, _ := cd.Input(1, 1); iops != pnio.IOxSBad {
+		t.Fatalf("IOPS %#x after the AR ended", iops)
 	}
 }
 

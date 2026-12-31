@@ -25,7 +25,7 @@ direction; the device checks the offsets it receives (`rt.LayoutFromIOCR`).
 An application reads the newest data with `Input` and `Output`, or is told
 when it changed: `controller.DeviceConfig.OnInput` and
 `device.Config.OnOutput` are called when a frame brought other data, another
-IOPS or IOCS, or another DataStatus, for an AR's first frame, and when the AR
+IOPS, another IOCS (`OnInput` only) or another DataStatus, for an AR's first frame, and when the AR
 ended, which makes its IOPS bad. They run on a goroutine of their own, one
 call at a time; changes that arrive during a call are merged into one more
 call, for the newest values, and counted (`Stats().OnInput`,

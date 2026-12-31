@@ -183,7 +183,7 @@ type Stats struct {
 	// was aborted or when the device closed.
 	Callbacks profinet.CallbackStats
 	// OnOutput counts the calls of Config.OnOutput: Dropped are the ones
-	// merged into a call that had not started yet, which saw their values.
+	// merged into a call that had not started yet, which saw their values, or not made because of Close.
 	OnOutput profinet.ObservationStats
 	// Busy counts the RPC requests refused at once because every
 	// reservation for application code was taken. When the application
