@@ -591,11 +591,19 @@ func (d *Device) SetOutput(slot, subslot uint16, data []byte, iops uint8) error 
 	return nil
 }
 
-// SetRun sets the application's RUN (true, the default) or STOP. In STOP
-// the output frames carry ProviderState STOP and every output's IOPS is
-// bad, so the device applies its substitute values (as an IO controller's
-// application stop does); the data and IOPS set by SetOutput are kept and
-// sent again on RUN. It holds for the ARs that follow too.
+// SetRun tells the device whether the controller's application runs (true,
+// the default) or is in STOP. In STOP the output frames go on, with
+// ProviderState STOP and the IOPS of every output bad; their DataValid
+// stays set, so the AR and its data hold time are not affected. What the
+// outputs do then is the device's: its substitute values, where it has
+// them. The data and IOPS of SetOutput, set before or during STOP, are
+// kept and sent on RUN. The IOCS of the inputs stays as it is: the
+// controller goes on taking them. It holds for the ARs that follow too.
+//
+// The bad IOPS at an application stop is what CODESYS documents for its
+// PROFINET controller ("Application stop --> Substitute values");
+// ProviderState 0 = STOP is p-net's and Wireshark's reading of the bit. The
+// standard's text on the two was not read (LIMITATIONS.md).
 func (d *Device) SetRun(run bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -1396,6 +1404,8 @@ func (d *Device) fillOutputs(a *arState, c []byte) {
 		}
 		copy(dst, out.data)
 		c[o.IOPSOffset()] = out.iops
+		// Not the DataStatus alone: a consumer that reads only the IOPS
+		// sees the STOP too.
 		if d.appStop {
 			c[o.IOPSOffset()] = pnio.IOxSBad
 		}
