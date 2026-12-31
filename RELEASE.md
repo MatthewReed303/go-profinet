@@ -26,9 +26,8 @@ section ending with a `---` line and no `---` line inside a section.
 
 ---
 
-## v0.35.0
+## Unreleased
 
-**Date:** 2026-12-31
 **Previous release:** v0.34.2
 
 ## Summary
