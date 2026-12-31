@@ -32,12 +32,20 @@ section ending with a `---` line and no `---` line inside a section.
 
 ## Summary
 
-The controller's RUN or STOP at the device: `ARInfo.OutputStatus`.
+The controller's application RUN or STOP: `controller.Device.SetRun`. The controller's RUN or STOP at the device: `ARInfo.OutputStatus`.
 
 ## Changes
 
 ### Added
 
+- **`controller.Device.SetRun(run)`**: the application's RUN (the default)
+  or STOP. In STOP the output frames go on with ProviderState STOP and every
+  output's IOPS bad, so the device no longer uses them as valid (it applies
+  its substitute values, where it has them) and the AR stays. The data and
+  IOPS of `SetOutput`, set before or during STOP, are sent on RUN. It holds
+  for the ARs made while it is set, and together with `SetPrimary` of an
+  IOCARSR. Sources and what was not read are in LIMITATIONS.md. Contributed
+  by @MatthewReed303 (#167).
 - **`device.ARInfo.OutputStatus`**: the DataStatus (`rt.DataStatus`) of the
   newest qualifying output frame of the controller, zero before the first
   and for an IOSAR. Its ProviderState (`Running`) is the controller's RUN or
