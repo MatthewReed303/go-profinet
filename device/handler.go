@@ -258,10 +258,11 @@ type ARInfo struct {
 	// after a release.
 	CloseReason pnio.AbortReason
 	// OutputStatus is the DataStatus of the newest qualifying output frame
-	// of the controller (zero before the first, and for an IOSAR): its
-	// ProviderState (Running) is the controller's RUN or STOP, its
-	// StationProblemIndicator (StationProblem) a problem the controller
-	// reports.
+	// of the controller: its ProviderState (Running) is the controller's
+	// RUN or STOP, its StationProblemIndicator (StationProblem) a problem
+	// the controller reports. It is zero before the first frame and for an
+	// IOSAR, which is no STOP: check Valid (or that it is not zero) before
+	// Running. In the ARInfo of an AR that ended it is the last one.
 	OutputStatus rt.DataStatus
 	// RejectDCPSet is RejectDCPsetRequests of the Connect's ARProperties
 	// (pnio.ARPropRejectDCPSet, a PROFINET Security Class 1 capability): from

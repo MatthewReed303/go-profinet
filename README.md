@@ -12,6 +12,8 @@ A pure Go implementation of PROFINET IO (IEC 61158-5-10/6-10, IEC 61784-2),
 the industrial Ethernet of PLCs, remote IO, drives and field devices. No
 cgo, no dependencies outside the standard library.
 
+New to PROFINET? Start with [PROTOCOL.md](PROTOCOL.md).
+
 The library provides:
 
 - An **IO-Controller** (`controller`): finds its devices by station name
