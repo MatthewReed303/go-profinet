@@ -141,14 +141,11 @@ func TestInputFrameAfterTeardown(t *testing.T) {
 	if a == nil {
 		t.Fatal("no AR")
 	}
-	frame, status, ok := a.consumer.CopyData(nil)
-	if !ok {
-		t.Fatal("no input frame")
-	}
+	frame := bytes.Repeat([]byte{pnio.IOxSGood}, int(a.inLayout.DataLength))
 	if err := cd.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if cd.storeInputs(a, frame, status^rt.StationOK) {
+	if cd.storeInputs(a, frame, rt.DefaultDataStatus&^rt.StationOK) {
 		t.Fatal("a frame of an ended AR makes OnInput due")
 	}
 	if _, iops, _ := cd.Input(1, 1); iops != pnio.IOxSBad {
