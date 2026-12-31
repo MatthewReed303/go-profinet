@@ -172,6 +172,9 @@ func (a *ar) infoLocked() ARInfo {
 	}
 	if a.consumer != nil {
 		i.OutputFrameID = a.consumer.FrameID()
+		// The status alone, under the consumer's own lock, which it never
+		// holds while it takes a.mu. Zero before the first frame.
+		_, i.OutputStatus, _ = a.consumer.CopyData(nil)
 	}
 	return i
 }

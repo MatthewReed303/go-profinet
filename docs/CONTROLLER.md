@@ -59,6 +59,8 @@ device.
 
 ```go
 d.SetOutput(2, 1, out, pnio.IOxSGood)
+d.SetRun(false)        // the application stops: ProviderState STOP, outputs' IOPS bad
+d.SetRun(true)         // it runs again: the outputs as last set
 in, iops, ok := d.Input(1, 1)
 b, err := d.ReadRecord(ctx, controller.Record{Slot: 1, Subslot: 1, Index: 0x10}, 0)
 err = d.WriteRecord(ctx, controller.Record{Slot: 2, Subslot: 1, Index: 0x10}, []byte{0, 3})

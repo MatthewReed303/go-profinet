@@ -307,6 +307,9 @@ type Device struct {
 	// srPrimary is the IOCARSR's primary request, srAck the device's
 	// last redundancy acknowledge (sr.go).
 
+	// appStop: the application is in STOP (SetRun(false)): the output
+	// frames say so (ProviderState STOP) and every output's IOPS is bad.
+
 	// notified is the last state whose OnState callback has run (or was
 	// dropped): WaitState waits for it. seq numbers the transitions and
 	// notifiedSeq is that of notified. setMu orders the transitions and
@@ -464,6 +467,16 @@ func (d *Device) SetPrimary(primary bool) error
 ```
 
 SetPrimary makes the device's IOCARSR request to be primary or backup (experimental); it fails for a device without SystemRedundancy.
+
+#### func (Device) SetRun
+
+```go
+func (d *Device) SetRun(run bool)
+```
+
+SetRun tells the device whether the controller's application runs (true, the default) or is in STOP. In STOP the output frames go on, with ProviderState STOP and the IOPS of every output bad; their DataValid stays set, so the AR and its data hold time are not affected. What the outputs do then is the device's: its substitute values, where it has them. The data and IOPS of SetOutput, set before or during STOP, are kept and sent on RUN. The IOCS of the inputs stays as it is: the controller goes on taking them. It holds for the ARs that follow too.
+
+The bad IOPS at an application stop is what CODESYS documents for its PROFINET controller ("Application stop --> Substitute values"); ProviderState 0 = STOP is p-net's and Wireshark's reading of the bit. The standard's text on the two was not read (LIMITATIONS.md).
 
 #### func (Device) State
 
@@ -643,7 +656,7 @@ type DeviceStats struct {
 	// dropped (a gap), failed and abandoned at Close.
 	Notifications profinet.ObservationStats
 	// OnInput counts the OnInput calls: Dropped are the ones merged into a
-	// call that had not started yet, which saw their values.
+	// call that had not started yet, which saw their values, or not made because of Close.
 	OnInput profinet.ObservationStats
 }
 ```

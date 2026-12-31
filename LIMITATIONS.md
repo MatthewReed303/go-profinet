@@ -460,6 +460,14 @@ hands them over, so `netstack` counts such a UDP datagram in
   SubstituteValue block therefore states SubstitutionMode zero with zero
   data; there is no setting for another mode or a replacement value. The
   standard's text on substitution was not read.
+- `controller.Device.SetRun(false)` (since v0.35.0) clears ProviderState and
+  sets every output's IOPS bad. That a controller marks its outputs bad when
+  its application stops is what CODESYS documents for its PROFINET
+  controller; that ProviderState 0 means STOP is p-net's and Wireshark's
+  reading. Whether IEC 61158 asks for both, or for bad IOCS as well, was not
+  read: go-profinet leaves the IOCS of the inputs good, as it goes on taking
+  them. What a device's outputs do is the device's. It was tested against
+  go-profinet's device only.
 - The LLDP TTL of 21 s is p-net v2.0.0's (its release notes cite the
   PROFINET test specification, which go-profinet has not read).
 

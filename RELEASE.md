@@ -32,12 +32,29 @@ section ending with a `---` line and no `---` line inside a section.
 
 ## Summary
 
-Cyclic data as it arrives: `OnInput` and `OnOutput`.
+For applications such as PLC runtimes: `SetRun` tells a device that the
+controller's application stopped, `ARInfo.OutputStatus` tells a device's
+application so, and `OnInput` and `OnOutput` report cyclic data as it
+arrives. New API only; a goroutine leak in `AddDevice` is fixed.
 
 ## Changes
 
 ### Added
 
+- **`controller.Device.SetRun(run)`**: the application's RUN (the default)
+  or STOP. In STOP the output frames go on with ProviderState STOP and every
+  output's IOPS bad, so the device no longer uses them as valid (it applies
+  its substitute values, where it has them) and the AR stays. The data and
+  IOPS of `SetOutput`, set before or during STOP, are sent on RUN. It holds
+  for the ARs made while it is set, and together with `SetPrimary` of an
+  IOCARSR. Sources and what was not read are in LIMITATIONS.md. Contributed
+  by @MatthewReed303 (#167).
+- **`device.ARInfo.OutputStatus`**: the DataStatus (`rt.DataStatus`) of the
+  newest qualifying output frame of the controller, zero before the first
+  and for an IOSAR. Its ProviderState (`Running`) is the controller's RUN or
+  STOP, its StationProblemIndicator (`StationProblem`) a problem the
+  controller reports: an application learns of a controller in STOP even
+  without output submodules. Contributed by @MatthewReed303 (#166).
 - **`controller.DeviceConfig.OnInput` and `device.Config.OnOutput`**: called
   when a cyclic frame brought other data, another IOPS, another IOCS
   (`OnInput` only) or another DataStatus, for the first frame of each AR, and when an AR ended (its IOPS

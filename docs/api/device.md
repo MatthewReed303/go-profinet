@@ -90,6 +90,13 @@ type ARInfo struct {
 	// CloseReason is set once the AR is closed: the abort reason, or 0
 	// after a release.
 	CloseReason pnio.AbortReason
+	// OutputStatus is the DataStatus of the newest qualifying output frame
+	// of the controller: its ProviderState (Running) is the controller's
+	// RUN or STOP, its StationProblemIndicator (StationProblem) a problem
+	// the controller reports. It is zero before the first frame and for an
+	// IOSAR, which is no STOP: check Valid (or that it is not zero) before
+	// Running. In the ARInfo of an AR that ended it is the last one.
+	OutputStatus rt.DataStatus
 	// RejectDCPSet is RejectDCPsetRequests of the Connect's ARProperties
 	// (pnio.ARPropRejectDCPSet, a PROFINET Security Class 1 capability): from
 	// the Connect until the AR ends, the device refuses every DCP Set
@@ -1114,7 +1121,7 @@ type Stats struct {
 	// was aborted or when the device closed.
 	Callbacks profinet.CallbackStats
 	// OnOutput counts the calls of Config.OnOutput: Dropped are the ones
-	// merged into a call that had not started yet, which saw their values.
+	// merged into a call that had not started yet, which saw their values, or not made because of Close.
 	OnOutput profinet.ObservationStats
 	// Busy counts the RPC requests refused at once because every
 	// reservation for application code was taken. When the application
